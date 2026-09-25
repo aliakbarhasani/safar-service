@@ -7,8 +7,10 @@
 const { DriverReleaseHandler } = require('../handlers/TripCancelled.handler');
 
 describe('DriverReleaseHandler (P7-1)', () => {
-  function build(driverService) {
-    return new DriverReleaseHandler({ eventBus: { on: () => {} }, driverService });
+  const noopBus = { on: () => {} };
+
+  function build(driverService, eventBus = noopBus) {
+    return new DriverReleaseHandler({ eventBus, driverService });
   }
 
   test('driver with trip is released back to online', async () => {
@@ -55,7 +57,7 @@ describe('DriverReleaseHandler (P7-1)', () => {
   test('register() subscribes to the canonical TripCancelled event once', () => {
     const listeners = {};
     const eventBus = { on: (evt) => { listeners[evt] = (listeners[evt] || 0) + 1; } };
-    const handler = build({ updateOperationalStatus: () => ({}) });
+    const handler = build({ updateOperationalStatus: () => ({}) }, eventBus);
     handler.register();
     handler.register();
     expect(listeners.TripCancelled).toBe(1);

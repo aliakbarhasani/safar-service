@@ -6,7 +6,7 @@
  * events, and never throws back to the publisher (Mobility).
  */
 
-const { TripCancelledHandler, CANCEL_EVENTS } = require('../handlers/trip-cancelled.handler');
+const { TripCancelledHandler, CANCEL_EVENTS, CANONICAL_CANCEL_EVENT } = require('../handlers/trip-cancelled.handler');
 
 function makeFakeBus() {
   const subs = {};
@@ -20,15 +20,33 @@ function makeFakeBus() {
 }
 
 describe('TripCancelledHandler (P2-1 event-driven releaseHold)', () => {
-  test('subscribes to both cancel events on register()', () => {
+  test('subscribes to the legacy cancel events plus the canonical TripCancelled event', () => {
     const bus = makeFakeBus();
     const handler = new TripCancelledHandler({ eventBus: bus, walletService: {} });
     handler.register();
-    expect(bus.on).toHaveBeenCalledTimes(CANCEL_EVENTS.length);
+
+    // 2 legacy events (TripCancelledByPassenger/ByDriver) + 1 canonical TripCancelled
+    expect(bus.on).toHaveBeenCalledTimes(CANCEL_EVENTS.length + 1);
     for (const evt of CANCEL_EVENTS) {
       expect(bus.subs[evt]).toHaveLength(1);
     }
+    expect(bus.subs[CANONICAL_CANCEL_EVENT]).toHaveLength(1);
   });
+
+  test('register() is idempotent per instance', () => {
+    const bus = makeFakeBus();
+    const handler = new TripCancelledHandler({ eventBus: bus, walletService: {} });
+    handler.register();
+    handler.register();
+    handler.register();
+
+    expect(bus.on).toHaveBeenCalledTimes(CANCEL_EVENTS.length + 1);
+    for (const evt of CANCEL_EVENTS) {
+      expect(bus.subs[evt]).toHaveLength(1);
+    }
+    expect(bus.subs[CANONICAL_CANCEL_EVENT]).toHaveLength(1);
+  });
+
 
   test('releases hold with trip-cancel:<tripId> idempotency key', async () => {
     const releaseHold = jest.fn().mockResolvedValue({ transactionId: 'tx-1' });

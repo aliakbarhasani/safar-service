@@ -143,4 +143,4 @@ function registerTripCancelledHandler(opts = {}) {
   return new TripCancelledHandler(opts).register();
 }
 
-module.exports = { TripCancelledHandler, registerTripCancelledHandler, CANCEL_EVENTS };
+module.exports = { TripCancelledHandler, registerTripCancelledHandler, CANCEL_EVENTS, CANONICAL_CANCEL_EVENT };

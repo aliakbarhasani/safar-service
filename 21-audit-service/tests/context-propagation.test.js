@@ -9,46 +9,22 @@
 
 const { requestContext } = require('../../00-infrastructure/logger/context');
 
-// Simple assertion helper
-function assert(condition, message) {
-  if (!condition) {
-    throw new Error(`ASSERTION FAILED: ${message}`);
-  }
-}
-
-async function runTests() {
-  let passed = 0;
-  let failed = 0;
-
-  function runTest(name, fn) {
-    return fn()
-      .then(() => {
-        console.log(`  ✓ ${name}`);
-        passed++;
-      })
-      .catch((err) => {
-        console.error(`  ✗ ${name}: ${err.message}`);
-        failed++;
-      });
-  }
-
-  // Test 1: Basic context propagation
-  await runTest('correlationId is accessible inside nested async function', async () => {
+describe('21-audit-service - Context Propagation', () => {
+  test('correlationId is accessible inside nested async function', async () => {
     const id = 'test-correlation-1';
     await requestContext.run({ correlationId: id }, async () => {
       const store = requestContext.getStore();
-      assert(store !== undefined, 'store should exist');
-      assert(store.correlationId === id, `expected ${id}, got ${store.correlationId}`);
+      expect(store).toBeDefined();
+      expect(store.correlationId).toBe(id);
 
       // Nested async operation
       await new Promise((resolve) => setTimeout(resolve, 10));
       const store2 = requestContext.getStore();
-      assert(store2.correlationId === id, `nested: expected ${id}, got ${store2?.correlationId}`);
+      expect(store2.correlationId).toBe(id);
     });
   });
 
-  // Test 2: Independent contexts
-  await runTest('different async contexts have independent correlationIds', async () => {
+  test('different async contexts have independent correlationIds', async () => {
     const results = {};
 
     const taskA = requestContext.run({ correlationId: 'ctx-A' }, async () => {
@@ -62,18 +38,16 @@ async function runTests() {
     });
 
     await Promise.all([taskA, taskB]);
-    assert(results.a === 'ctx-A', `expected ctx-A, got ${results.a}`);
-    assert(results.b === 'ctx-B', `expected ctx-B, got ${results.b}`);
+    expect(results.a).toBe('ctx-A');
+    expect(results.b).toBe('ctx-B');
   });
 
-  // Test 3: Outside context returns undefined
-  await runTest('outside context getStore returns undefined', async () => {
+  test('outside context getStore returns undefined', () => {
     const store = requestContext.getStore();
-    assert(store === undefined, 'store should be undefined outside context');
+    expect(store).toBeUndefined();
   });
 
-  // Test 4: Logger reads correlationId correctly
-  await runTest('logger reads correlationId from context', async () => {
+  test('logger reads correlationId from context', async () => {
     const logger = require('../../00-infrastructure/logger/logger');
     const id = 'logger-test-id';
 
@@ -82,23 +56,18 @@ async function runTests() {
     let logOutput = '';
     console.log = (msg) => { logOutput = msg; };
 
-    await requestContext.run({ correlationId: id }, () => {
-      logger.info('test message');
-    });
+    try {
+      await requestContext.run({ correlationId: id }, () => {
+        logger.info('test message');
+      });
+    } finally {
+      console.log = origLog;
+    }
 
-    console.log = origLog;
-
-    assert(logOutput.includes(id), `log should contain correlationId ${id}`);
+    expect(logOutput).toContain(id);
     const parsed = JSON.parse(logOutput);
-    assert(parsed.correlationId === id, `parsed correlationId should be ${id}`);
-    assert(parsed.message === 'test message', 'message should match');
+    expect(parsed.correlationId).toBe(id);
+    expect(parsed.message).toBe('test message');
   });
-
-  console.log(`\nResults: ${passed} passed, ${failed} failed`);
-  if (failed > 0) process.exit(1);
-}
-
-runTests().catch((err) => {
-  console.error('Test runner error:', err);
-  process.exit(1);
 });
+
