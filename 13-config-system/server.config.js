@@ -81,7 +81,9 @@ const config = {
     prefix: '/api/v1',
   },
   cors: {
-    origin: process.env.CORS_ORIGIN || 'http://localhost:3000',
+    // The development web client runs on Next.js port 3001 while the API
+    // gateway defaults to port 3000. Keep production explicit via CORS_ORIGIN.
+    origin: process.env.CORS_ORIGIN || 'http://localhost:3000,http://localhost:3001',
   },
   logging: {
     level: process.env.LOG_LEVEL || 'info',
