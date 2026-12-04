@@ -94,14 +94,15 @@ async function registerAndLogin(role) {
     .post('/api/v1/auth/verify-otp')
     .send({ phoneNumber: reg.phoneNumber, otpCode });
   expect(verifyRes.status).toBe(200);
-  expect(verifyRes.body.data).toHaveProperty('token');
-
-  const decoded = new JwtService().verifyAccessToken(verifyRes.body.data.token);
+  const accessCookie = (verifyRes.headers['set-cookie'] || []).find((cookie) => cookie.startsWith('access_token='));
+  expect(accessCookie).toBeTruthy();
+  const token = accessCookie.split(';', 1)[0].slice('access_token='.length);
+  const decoded = new JwtService().verifyAccessToken(token);
   expect(decoded).toHaveProperty('userId', reg.userId);
   expect(decoded).toHaveProperty('role', role);
   expect(decoded).toHaveProperty('type', 'access');
 
-  return { ...reg, token: verifyRes.body.data.token };
+  return { ...reg, token };
 }
 describe('E2E: OTP login -> the SAME token works across protected services (live Postgres)', () => {
   let dbUp = false;

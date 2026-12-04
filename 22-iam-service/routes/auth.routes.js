@@ -20,10 +20,10 @@ function createAuthRoutes({ authService, logger }) {
   router.post('/login', async (req, res) => {
     // This route is intentionally a development-only compatibility stub. It
     // must never mint tokens from an arbitrary userId in production.
-    if (process.env.NODE_ENV === 'production') {
-      return res.status(501).json({
+    if (process.env.NODE_ENV === 'production' || ['admin', 'super_admin'].includes(String(req.body?.role || '').toLowerCase())) {
+      return res.status(503).json({
         success: false,
-        error: 'IAM login provider is not configured',
+        error: 'AUTHENTICATION_NOT_CONFIGURED',
       });
     }
 

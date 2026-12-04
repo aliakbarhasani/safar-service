@@ -153,7 +153,10 @@ beforeAll(() => {
   io._registerSocket(passengerSocket);
 
   const { registerConnectionHandlers } = require('../services/connection.service');
-  registerConnectionHandlers(io, { eventBus: mockEventBus });
+  registerConnectionHandlers(io, {
+    eventBus: mockEventBus,
+    isAssignedDriver: async () => true,
+  });
 
   const { registerEventBridge } = require('../services/event-bridge.service');
   registerEventBridge(io, { eventBus: mockEventBus });

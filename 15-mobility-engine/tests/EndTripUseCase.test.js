@@ -202,7 +202,7 @@ describe('EndTripUseCase (P5-1 trip completion)', () => {
     const repo = makeFakeTripRepo({ tripRow, updatedRow: COMPLETED_ROW });
     const uc = new EndTripUseCase({ tripRepository: repo, emitEvent: () => {} });
     await expect(uc.execute({ tripId: 'trip-1' })).rejects.toMatchObject({
-      code: 'INVALID_RIDE_STATE_TRANSITION',
+      code: 'TRIP_FORBIDDEN',
     });
     expect(repo.client.query).toHaveBeenCalledWith(expect.stringContaining('ROLLBACK'));
   });

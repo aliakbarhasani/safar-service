@@ -32,6 +32,7 @@ const RUNTIME_CURRENCIES = new Set(
     ? Intl.supportedValuesOf('currency')
     : [],
 );
+RUNTIME_CURRENCIES.add('IRT');
 
 // ============================================================================
 // توابع کمکی داخلی
@@ -1846,7 +1847,8 @@ async function getTransactionHistory(userId, currencyId = null, options = {}) {
 
   const { limit = 20, offset = 0, type = null } = options;
 
-  const transactions = await Transaction.findByUserId(userId, { limit, offset, type, currencyId });
+  const transactionOptions = { limit, offset, type, currencyId };
+  const transactions = await Transaction.findByUserId(userId, transactionOptions);
   const total = await Transaction.countByUserId(userId, type, currencyId);
 
   return {
@@ -2159,6 +2161,11 @@ async function processCancellationPenalty({
         referenceId: driverReferenceId,
       }, client);
       driverCompensationId = dTx.id;
+      events.push({
+        walletId: dWallet.id, userId: driverId, amount: driverCompensation, type: 'CREDIT',
+        availableBalance: dAvailAfter, frozenBalance: dFrozenAfter, transactionId: dTx.id,
+        description: `CANCELLATION_COMPENSATION trip ${tripId}`,
+      });
     }
 
     const platformShare = Math.max(0, penaltyAmount - driverCompensation);

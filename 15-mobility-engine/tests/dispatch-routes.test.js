@@ -16,6 +16,10 @@ const path = require('path');
 const request = require('supertest');
 const jwt = require('jsonwebtoken');
 
+jest.mock('../../05-driver-service/services/driver.service', () => ({
+  getDriverByUserId: jest.fn(async (userId) => ({ id: userId })),
+}));
+
 const { createDispatchRoutes, requireDriverRole, isDriver } = require('../routes/dispatch.routes');
 const { authenticate: iamAuthenticate } = require('../../02-api-gateway/middlewares/auth.middleware');
 

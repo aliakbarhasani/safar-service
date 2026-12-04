@@ -70,6 +70,7 @@ describe('Marketplace ProductController - Seller Ownership Check', () => {
 
   test('allows the owner seller to update (200)', async () => {
     mockProduct(OWNER);
+    jest.spyOn(service, 'isSellerOwner').mockResolvedValue(true);
     const updateSpy = jest.spyOn(service, 'updateProduct').mockResolvedValue({ id: 'p1', name: 'New' });
 
     const req = { params: { id: 'p1' }, body: { name: 'New' }, user: { userId: OWNER, role: 'seller' } };
@@ -94,6 +95,7 @@ describe('Marketplace ProductController - Seller Ownership Check', () => {
 
   test('ignores sellerId in body (no ownership transfer)', async () => {
     mockProduct(OWNER);
+    jest.spyOn(service, 'isSellerOwner').mockResolvedValue(true);
     const updateSpy = jest.spyOn(service, 'updateProduct').mockResolvedValue({ id: 'p1' });
 
     const req = {

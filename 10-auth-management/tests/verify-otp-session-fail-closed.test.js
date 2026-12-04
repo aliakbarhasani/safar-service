@@ -13,7 +13,7 @@ describe('VerifyOtpUseCase - session failure safety', () => {
         maxAttempts: 5,
         isExpired: () => false,
       }),
-      markUsed: jest.fn().mockResolvedValue(undefined),
+      markUsed: jest.fn().mockResolvedValue({ accepted: true }),
     };
 
     const userRepository = {

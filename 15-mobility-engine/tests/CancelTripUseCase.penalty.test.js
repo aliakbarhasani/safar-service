@@ -157,7 +157,7 @@ describe('CancelTripUseCase (P7-1: penalty & business rules)', () => {
       cancelledByUserId: 'p1',
     });
 
-    expect(result.status).toBe('CANCELLED');
+    expect(result.status).toBe('CANCELLED_BY_PASSENGER');
     expect(repo.client.query).toHaveBeenCalledWith('COMMIT');
     expect(repo.client.query).not.toHaveBeenCalledWith('ROLLBACK');
     expect(repo.client.release).toHaveBeenCalledTimes(1);

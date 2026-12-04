@@ -20,12 +20,14 @@ class LocationSyncWorker {
    * @param {Object} [deps.pool] - PostgreSQL Pool (تزریقی برای تست)
    * @param {number} [deps.intervalMs] - فاصله زمانی بین اجراها
    */
-  constructor({ locationService, pool = null, intervalMs = SYNC_INTERVAL_MS } = {}) {
+  constructor({ locationService, pool, intervalMs = SYNC_INTERVAL_MS } = {}) {
     if (!locationService) {
       throw new Error('LocationSyncWorker: locationService is required');
     }
     this.locationService = locationService;
-    this.pool = pool || getPool();
+    // An explicit null is useful for disabled/degraded deployments and tests;
+    // omission still uses the shared PostgreSQL pool in normal operation.
+    this.pool = pool === null ? null : (pool || getPool());
     this.intervalMs = intervalMs;
     this._timer = null;
     this._running = false;
@@ -70,6 +72,7 @@ class LocationSyncWorker {
     this._running = true;
     try {
       const records = await this.locationService.drainHistoryBuffer();
+      if (!this.pool) return { synced: 0, remaining: records.length };
       if (!records || records.length === 0) {
         return { synced: 0, remaining: 0 };
       }

@@ -95,7 +95,9 @@ describe('Ride Engine - Integration (create ride with consumed quote)', () => {
       dbAvailable = false;
     }
 
-    tripRepository = new TripRepository(pool);
+    tripRepository = new TripRepository(pool, {
+      outboxRepository: { insert: jest.fn().mockResolvedValue({}) },
+    });
     pricingRepository = new PricingRepository(pool);
 
     if (dbAvailable) {
@@ -105,7 +107,20 @@ describe('Ride Engine - Integration (create ride with consumed quote)', () => {
 
       // Build the Express app with all ride use cases (Presentation layer).
       const createTripUseCase = new CreateTripUseCase({ tripRepository, pricingRepository });
-      const acceptTripUseCase = new AcceptTripUseCase({ tripRepository });
+      const offerLocks = new Set();
+      const tripOfferRepository = {
+        getOffer: async () => ({ status: 'PENDING' }),
+        lockTrip: async (tripId, driverId) => {
+          const key = `${tripId}:${driverId}`;
+          if ([...offerLocks].some((entry) => entry.startsWith(`${tripId}:`))) return false;
+          offerLocks.add(key);
+          return true;
+        },
+        releaseLock: async (tripId) => {
+          for (const key of offerLocks) if (key.startsWith(`${tripId}:`)) offerLocks.delete(key);
+        },
+      };
+      const acceptTripUseCase = new AcceptTripUseCase({ tripRepository, tripOfferRepository });
       const driverArrivedUseCase = new DriverArrivedUseCase({ tripRepository });
       const startTripUseCase = new StartTripUseCase({ tripRepository });
       const completeTripUseCase = new CompleteTripUseCase({ tripRepository });
@@ -446,21 +461,21 @@ describe('Ride Engine - Integration (create ride with consumed quote)', () => {
     // 2) driver arrived
     const arrived = await request(app)
       .post(`/api/v1/trips/${ride.rideId}/arrived`)
-      .send({ userId: driverIdA });
+      .send({ driverId: driverIdA });
     expect(arrived.status).toBe(200);
     expect(arrived.body.data.status).toBe('ARRIVED');
 
     // 3) start trip
     const start = await request(app)
       .post(`/api/v1/trips/${ride.rideId}/start`)
-      .send({ userId: driverIdA });
+      .send({ driverId: driverIdA });
     expect(start.status).toBe(200);
     expect(start.body.data.status).toBe('IN_PROGRESS');
 
     // 4) complete trip
     const complete = await request(app)
       .post(`/api/v1/trips/${ride.rideId}/complete`)
-      .send({ userId: driverIdA });
+      .send({ driverId: driverIdA });
     expect(complete.status).toBe(200);
     expect(complete.body.data.status).toBe('COMPLETED');
     expect(complete.body.data.driverId).toBe(driverIdA);
@@ -536,7 +551,7 @@ describe('Ride Engine - Integration (create ride with consumed quote)', () => {
     // A ride freshly created is REQUESTED; completing it directly is not allowed.
     const invalidComplete = await request(app)
       .post(`/api/v1/trips/${ride.rideId}/complete`)
-      .send({ userId: driverIdA });
+      .send({ driverId: driverIdA });
     expect(invalidComplete.status).toBe(400);
     expect(invalidComplete.body.success).toBe(false);
     expect(invalidComplete.body.error).toMatch(/وضعیت/);

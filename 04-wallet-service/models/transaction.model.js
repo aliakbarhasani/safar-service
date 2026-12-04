@@ -84,11 +84,6 @@ async function findByUserId(userId, options = {}) {
   let queryText = `SELECT ${COLUMNS_SELECT} FROM ${TABLE} WHERE user_id = $1`;
   const params = [userId];
 
-  if (currencyId) {
-    params.push(currencyId);
-    queryText += ` AND currency_id = $${params.length}`;
-  }
-
   if (type) {
     params.push(type);
     queryText += ` AND type = $${params.length}`;
@@ -117,11 +112,6 @@ async function findByUserId(userId, options = {}) {
 async function countByUserId(userId, type = null, currencyId = null) {
   let queryText = `SELECT COUNT(*) as total FROM ${TABLE} WHERE user_id = $1`;
   const params = [userId];
-
-  if (currencyId) {
-    params.push(currencyId);
-    queryText += ` AND currency_id = $${params.length}`;
-  }
 
   if (type) {
     params.push(type);

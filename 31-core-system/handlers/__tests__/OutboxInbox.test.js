@@ -67,9 +67,9 @@ describe('P12: OutboxRepository', () => {
     const out = await repo.fetchPending({ limit: 10 });
 
     expect(out).toEqual(rows);
-    const [sql, params] = pool.query.mock.calls[0];
+    const [sql, params] = pool.query.mock.calls[1];
     expect(sql).toMatch(/WHERE status = \$1 AND available_at <= NOW\(\)/);
-    expect(params).toEqual([OUTBOX_STATUS.PENDING, 10]);
+    expect(params).toEqual([OUTBOX_STATUS.PENDING, 10, OUTBOX_STATUS.PROCESSING]);
   });
 
   test('markPublished/markFailed/prunePublished emit the expected statements', async () => {

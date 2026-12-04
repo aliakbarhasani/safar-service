@@ -53,6 +53,10 @@ function makeMockRedis({ preHeld = null, delDelay = 0 } = {}) {
       held.delete(key);
       return 1;
     },
+    eval: async (_script, _keyCount, key) => {
+      held.delete(key);
+      return 1;
+    },
   };
   if (preHeld) {
     if (Array.isArray(preHeld)) preHeld.forEach((k) => held.add(k));

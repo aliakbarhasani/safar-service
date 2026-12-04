@@ -99,8 +99,8 @@ describe('wallet service input validation and read paths', () => {
     });
 
     expect(Transaction.findByUserId).toHaveBeenCalledWith('user-1', {
-      limit: 2, offset: 2, type: null,
+      limit: 2, offset: 2, type: null, currencyId: null,
     });
-    expect(Transaction.countByUserId).toHaveBeenCalledWith('user-1', null);
+    expect(Transaction.countByUserId).toHaveBeenCalledWith('user-1', null, null);
   });
 });

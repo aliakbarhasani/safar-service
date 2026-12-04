@@ -156,9 +156,6 @@ class ProductService {
   }
 
   async createProduct(productData) {
-    const dbReady = await this._isDBReady();
-    if (!dbReady) throw new Error('Database not available');
-
     const { sellerId, name, description, categoryId, price, quantity, imageUrl } = productData || {};
     const numericPrice = Number(price);
     const numericQuantity = Number(quantity ?? 0);
@@ -166,6 +163,9 @@ class ProductService {
     if (typeof name !== 'string' || !name.trim()) throw new Error('Product name is required');
     if (!Number.isFinite(numericPrice) || numericPrice <= 0) throw new Error('Product price must be a positive number');
     if (!Number.isInteger(numericQuantity) || numericQuantity < 0) throw new Error('Product quantity must be a non-negative integer');
+
+    const dbReady = await this._isDBReady();
+    if (!dbReady) throw new Error('Database not available');
 
     try {
       const result = await this.pool.query(

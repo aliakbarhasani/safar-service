@@ -20,14 +20,14 @@ describe('Transaction model currency filters', () => {
       offset: 20,
     });
     expect(pg.query).toHaveBeenLastCalledWith(
-      expect.stringContaining('currency_id = $2'),
-      ['user-1', currencyId, 'DEBIT', 10, 20],
+      expect.stringContaining('type = $2'),
+      ['user-1', 'DEBIT', currencyId, 10, 20],
     );
 
     await expect(Transaction.countByUserId('user-1', 'DEBIT', currencyId)).resolves.toBe(1);
     expect(pg.query).toHaveBeenLastCalledWith(
-      expect.stringContaining('currency_id = $2'),
-      ['user-1', currencyId, 'DEBIT'],
+      expect.stringContaining('currency_id IN'),
+      ['user-1', 'DEBIT', currencyId],
     );
   });
 });

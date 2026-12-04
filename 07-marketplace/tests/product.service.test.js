@@ -39,7 +39,7 @@ describe('Marketplace product seller and input validation', () => {
       price: -1,
       quantity: 1,
     })).rejects.toThrow('Product price must be a positive number');
-    expect(query).toHaveBeenCalledTimes(1);
+    expect(query).not.toHaveBeenCalled();
   });
 
   test('rejects negative or fractional inventory quantities', async () => {
@@ -58,6 +58,6 @@ describe('Marketplace product seller and input validation', () => {
       price: 10,
       quantity: 1.5,
     })).rejects.toThrow('Product quantity must be a non-negative integer');
-    expect(query).toHaveBeenCalledTimes(1);
+    expect(query).not.toHaveBeenCalled();
   });
 });
