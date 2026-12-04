@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { appModules } from "@/config/modules.config";
 import {
   ArrowLeft,
   Bus,
@@ -12,10 +11,6 @@ import {
   CloudSun,
   Compass,
   Globe2,
-  Car,
-  Truck,
-  ShoppingBag,
-  Map,
   MapPinned,
   Package,
   Plane,
@@ -27,21 +22,12 @@ import {
   Wallet,
   X,
   Zap,
-  type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
 
 type InstallPromptEvent = Event & {
   prompt: () => Promise<void>;
   userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
-};
-
-const IconMap: Record<string, LucideIcon> = {
-  Car,
-  Truck,
-  ShoppingBag,
-  Map,
-  Wallet,
 };
 
 type Service = { id: string; title: string; description: string; category: string; icon: typeof CarFront; href?: string; color: string; active: boolean };

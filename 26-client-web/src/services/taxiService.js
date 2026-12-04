@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-require-imports */
 const config = require("@/config/app-config.json");
 
 const API_BASE_URL =

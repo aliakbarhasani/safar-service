@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-require-imports */
 const { estimateTaxiRide, requestTaxiRide } = require('./taxiService');
 
 const ride = {
