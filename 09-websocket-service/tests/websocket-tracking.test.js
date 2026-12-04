@@ -218,7 +218,7 @@ describe('P4-2: Real-time trip tracking', () => {
   });
 
   test('DriverLocationUpdated handler calls locationService.updateDriverLocation', async () => {
-    const { DriverLocationUpdatedHandler } = require('../../08-location-service/handlers/DriverLocationUpdated.handler');
+    const { DriverLocationUpdatedHandler } = require('../../06-location-service/handlers/DriverLocationUpdated.handler');
     const handler = new DriverLocationUpdatedHandler({ eventBus: mockEventBus, locationService: mockLocationService });
     await handler.handle({ driverId: DRIVER_ID, latitude: 35.9, longitude: 51.6 });
     expect(mockLocationService.updateDriverLocation).toHaveBeenCalledWith(DRIVER_ID, 51.6, 35.9);

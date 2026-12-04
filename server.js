@@ -5,12 +5,12 @@
  * این فایل صرفاً به عنوان پل (Bridge) برای سازگاری backward-compatibility عمل می‌کند.
  */
 
-const app = require('./01-core-system/app');
-const { connectDB } = require('./01-core-system/database/db');
-const config = require('./14-config-system/server.config');
-const logger = require('./13-logging-system/logger.service');
-const { initAllDatabases } = require('./00-infrastructure/database/init-all-databases');
-const { registerUserRegisteredHandler } = require('./01-core-system/handlers/UserRegisteredHandler');
+const app = require('./31-core-system/app');
+const { connectDB } = require('./31-core-system/database/db');
+const config = require('./13-config-system/server.config');
+const logger = require('./11-logging-system/logger.service');
+const { initAllDatabases } = require('./33-infrastructure/database/init-all-databases');
+const { registerUserRegisteredHandler } = require('./31-core-system/handlers/UserRegisteredHandler');
 
 const isProduction = process.env.NODE_ENV === 'production';
 const PORT = config.port;

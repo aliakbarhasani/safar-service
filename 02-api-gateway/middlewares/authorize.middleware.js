@@ -14,7 +14,7 @@
  * - رد دسترسی → 403 Forbidden؛ نبود کاربر/توکن → 401 Unauthorized.
  */
 
-const { PolicyEngine } = require('../../24-iam-service/domain/PolicyEngine');
+const { PolicyEngine } = require('../../22-iam-service/domain/PolicyEngine');
 
 const policyEngine = new PolicyEngine();
 

@@ -7,7 +7,7 @@
  */
 
 const jwt = require('jsonwebtoken');
-const { AuthService } = require('../../24-iam-service/application/AuthService');
+const { AuthService } = require('../../22-iam-service/application/AuthService');
 const { authenticate } = require('../middlewares/auth.middleware');
 
 describe('API Gateway - auth.middleware (P11-1)', () => {

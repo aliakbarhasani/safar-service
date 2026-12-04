@@ -7,7 +7,7 @@
  */
 
 const { authorize } = require('../middlewares/authorize.middleware');
-const { ROLES } = require('../../24-iam-service/domain/roles');
+const { ROLES } = require('../../22-iam-service/domain/roles');
 
 describe('API Gateway - authorize.middleware (P11-2)', () => {
   async function runMw(mw, user, resource = null) {

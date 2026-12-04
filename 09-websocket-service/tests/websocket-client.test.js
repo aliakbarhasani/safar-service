@@ -12,7 +12,7 @@ const jwt = require('jsonwebtoken');
 // SECURITY (P0): توکن‌های تست فقط با RS256 و کلید خصوصی واقعی سرویس امضا می‌شوند.
 // سکرت متقارن HS256 (`config.jwt.secret`) از سرویس حذف شده است.
 const PRIVATE_KEY = fs.readFileSync(
-  path.resolve(__dirname, '..', '..', '00-infrastructure', 'keys', 'jwt_private.pem'),
+  path.resolve(__dirname, '..', '..', '33-infrastructure', 'keys', 'jwt_private.pem'),
   'utf8'
 );
 

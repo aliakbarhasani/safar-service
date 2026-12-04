@@ -1,6 +1,6 @@
 const mongoose = require('mongoose');
 const User = require('../models/user.model');
-const { isDBConnected } = require('../../01-core-system/database/db');
+const { isDBConnected } = require('../../31-core-system/database/db');
 
 const fallbackUsers = [];
 

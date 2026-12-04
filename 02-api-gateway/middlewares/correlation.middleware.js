@@ -7,7 +7,7 @@
  */
 
 const crypto = require('crypto');
-const { requestContext } = require('../../../00-infrastructure/logger/context');
+const { requestContext } = require('../../../33-infrastructure/logger/context');
 
 function correlationMiddleware(req, res, next) {
   const correlationId =

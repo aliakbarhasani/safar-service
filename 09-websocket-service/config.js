@@ -3,7 +3,7 @@
  *
  * Centralized config with env-var overrides and sensible defaults.
  * Mirrors the pattern used across other safar-service microservices
- * (14-config-system/server.config.js).
+ * (13-config-system/server.config.js).
  */
 
 const fs = require('fs');
@@ -16,7 +16,7 @@ require('dotenv').config({ path: path.resolve(__dirname, '.env') });
 // در صورت نبود یا نامعتبر بودن کلید، سرویس با خطای روشن متوقف می‌شود (Fail-Fast)
 // تا هرگز با احراز هویت ناامن بالا نیاید.
 const JWT_PUBLIC_KEY_PATH =
-  process.env.JWT_PUBLIC_KEY_PATH || path.resolve(__dirname, '..', '00-infrastructure', 'keys', 'jwt_public.pem');
+  process.env.JWT_PUBLIC_KEY_PATH || path.resolve(__dirname, '..', '33-infrastructure', 'keys', 'jwt_public.pem');
 
 let jwtPublicKey;
 try {
@@ -28,7 +28,7 @@ try {
   throw new Error(
     `[websocket-service] FATAL: RS256 public key is required but could not be loaded from ` +
     `"${JWT_PUBLIC_KEY_PATH}" (${err.message}). ` +
-    `Generate the key pair with 00-infrastructure/keys/generate-keys.js and restart the service.`
+    `Generate the key pair with 33-infrastructure/keys/generate-keys.js and restart the service.`
   );
 }
 

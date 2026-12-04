@@ -29,7 +29,7 @@ function registerEventBridge(io, { eventBus = null } = {}) {
   let bus;
   try {
     // eslint-disable-next-line global-require
-    bus = eventBus || require('../../01-core-system/EventBus');
+      bus = eventBus || require('../../31-core-system/EventBus');
   } catch (err) {
     console.warn(
       '[WS EventBridge] EventBus unavailable, bridge disabled:',

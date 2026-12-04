@@ -7,7 +7,7 @@
  * @see P9-2: محدودکننده نرخ درخواست برای جلوگیری از سوءاستفاده و DDoS
  */
 
-const config = require('../../14-config-system/server.config');
+const config = require('../../13-config-system/server.config');
 
 /**
  * ساخت میدلور محدودکننده نرخ درخواست با الگوی Sliding Window

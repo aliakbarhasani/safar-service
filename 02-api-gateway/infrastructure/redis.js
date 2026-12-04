@@ -5,7 +5,7 @@
  * تزریق شده از config-system با fallback به null (fail-open)
  */
 
-const config = require('../../14-config-system/server.config');
+const config = require('../../13-config-system/server.config');
 
 let client = null;
 

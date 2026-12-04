@@ -17,7 +17,7 @@ function registerConnectionHandlers(io, { eventBus = null } = {}) {
   let bus;
   try {
     // eslint-disable-next-line global-require
-    bus = eventBus || require('../../01-core-system/EventBus');
+      bus = eventBus || require('../../31-core-system/EventBus');
   } catch (_) {
     bus = null;
   }

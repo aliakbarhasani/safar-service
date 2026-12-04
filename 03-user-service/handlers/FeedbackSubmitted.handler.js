@@ -11,8 +11,8 @@
  * atomically in a single UPDATE statement on the canonical profile table.
  */
 
-const eventBus = require('../../01-core-system/EventBus');
-const config = require('../../14-config-system/server.config');
+const eventBus = require('../../31-core-system/EventBus');
+const config = require('../../13-config-system/server.config');
 const { Pool } = require('pg');
 
 const FEEDBACK_EVENT = 'FeedbackSubmitted';

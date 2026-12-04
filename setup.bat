@@ -40,14 +40,14 @@ echo.
 echo Please ensure PostgreSQL is running, then:
 echo 1. Open pgAdmin or psql
 echo 2. Create database: CREATE DATABASE safar_service;
-echo 3. Run: node 00-infrastructure/database/migrations/run-all-migrations.js
+echo 3. Run: node 33-infrastructure/database/migrations/run-all-migrations.js
 echo.
 pause
 
 :: Step 4: Run migrations
 echo.
 echo [4/5] Running database migrations...
-node 00-infrastructure/database/migrations/run-all-migrations.js
+node 33-infrastructure/database/migrations/run-all-migrations.js
 if %ERRORLEVEL% NEQ 0 (
     echo WARNING: Migration failed. Check PostgreSQL connection.
     echo Make sure PostgreSQL is running and database exists.
@@ -72,8 +72,8 @@ echo To start the server:
 echo   node server.js
 echo.
 echo To start individual microservices:
-echo   node 13-auth-management/run-server.js
-echo   node 14-admin-panel/run-server.js
-echo   node 15-pricing-engine/run-server.js
+echo   node 10-auth-management/run-server.js
+echo   node 12-admin-panel/run-server.js
+echo   node 14-pricing-engine/run-server.js
 echo.
 pause

@@ -8,12 +8,12 @@
 
 const express = require('express');
 const { createProxyMiddleware, fixRequestBody } = require('http-proxy-middleware');
-const { getPool } = require('../01-core-system/database/db');
+const { getPool } = require('../31-core-system/database/db');
 // (FIX/P0) پیکربندی مرکزی سرویس — پیش‌تر این فایل از `config.trip` (خط ۳۰۳) و
 // `config.pg` (خطوط ۳۱۴–۳۱۸) استفاده می‌کرد بدون آنکه `config` را import کند؛
 // همین باعث `ReferenceError: config is not defined` و کرش کامل بوت Gateway
 // (و در نتیجه کرش `01-core-system/app.js` که این فایل را require می‌کند) می‌شد.
-const config = require('../14-config-system/server.config');
+const config = require('../13-config-system/server.config');
 const router = express.Router();
 
 // ===== کمک‌تابع‌های پروکسی (اصلاح 404) =====
@@ -55,14 +55,14 @@ function proxyErrorHandler(serviceName) {
   };
 }
 
-// ===== RBAC: میان‌افزار امنیتی و کنترل دسترسی مرکزی (17-rbac-service) =====
+// ===== RBAC: میان‌افزار امنیتی و کنترل دسترسی مرکزی (25-rbac-service) =====
 // authenticate: توکن RS256 (Bearer یا کوکی HttpOnly) → req.user
 // authorize:   بررسی مجوز granular (مثل 'users.read') یا نقش (مثل 'admin')
-const { authenticate, authorize } = require('../17-rbac-service/presentation/middleware/rbac.middleware');
-const { RbacModule } = require('../17-rbac-service/index');
+const { authenticate, authorize } = require('../25-rbac-service/presentation/middleware/rbac.middleware');
+const { RbacModule } = require('../25-rbac-service/index');
 // (P11-1) احراز هویت Stateless با توکن IAM — وریفای RS256 با public.pem
 const { authenticate: iamAuthenticate } = require('../02-api-gateway/middlewares/auth.middleware');
-const { createAuthRoutes: createIamAuthRoutes } = require('../24-iam-service/routes/auth.routes');
+const { createAuthRoutes: createIamAuthRoutes } = require('../22-iam-service/routes/auth.routes');
 // (P11-2) میدلور مجوزدهی/سیاست ABAC با موتور PolicyEngine
 const { authorize: iamAuthorize } = require('../02-api-gateway/middlewares/authorize.middleware');
 
@@ -87,35 +87,35 @@ router.post('/api/users', authorize('users.create', 'admin', 'super_admin'));
 router.use('/api/users', userRoutes);
 
 
-// ===== مسیرهای احراز هویت و ثبت‌نام (13-auth-management) =====
-const authRoutes = require('../13-auth-management/presentation/routes/AuthRouter');
+// ===== مسیرهای احراز هویت و ثبت‌نام (10-auth-management) =====
+const authRoutes = require('../10-auth-management/presentation/routes/AuthRouter');
 router.use('/api/auth', authRoutes);
 
-const registrationRoutes = require('../13-auth-management/presentation/routes/RegistrationRouter');
+const registrationRoutes = require('../10-auth-management/presentation/routes/RegistrationRouter');
 router.use('/api/auth', registrationRoutes);
 
-// ===== IAM: صدور و چرخش توکن (24-iam-service, P11-1) =====
+// ===== IAM: صدور و چرخش توکن (22-iam-service, P11-1) =====
 // ساخت AuthService (کلید خصوصی RSA) — redis در time of use دوباره تنظیم می‌شود
-const { AuthService } = require('../24-iam-service/application/AuthService');
+const { AuthService } = require('../22-iam-service/application/AuthService');
 const iamAuthRoutes = createIamAuthRoutes({
   authService: new AuthService({ issuer: 'safar-iam' }),
   logger: console,
 });
 router.use('/api/v1/auth', iamAuthRoutes);
 
-// ===== مسیرهای کیف پول (05-wallet-service) =====
-const walletRoutes = require('../05-wallet-service/routes/wallet.route');
+// ===== مسیرهای کیف پول (04-wallet-service) =====
+const walletRoutes = require('../04-wallet-service/routes/wallet.route');
 router.use('/api/wallets', walletRoutes);
 
-// ===== مسیرهای رانندگان (07-driver-service) =====
-const driverRoutes = require('../07-driver-service/routes/driver.route');
+// ===== مسیرهای رانندگان (05-driver-service) =====
+const driverRoutes = require('../05-driver-service/routes/driver.route');
 // محافظت‌شده در سطح Gateway (قبل از mount): تغییر وضعیت حساب راننده و لیست رانندگان فقط برای مدیران
 // SECURITY: ترتیب صحیح میان‌افزارها — ابتدا authenticate (ساخت req.user) و سپس authorize
 router.patch('/api/drivers/:id/account-status', authenticate, authorize('drivers.update_status', 'admin', 'super_admin'));
 router.get('/api/drivers', authenticate, authorize('drivers.read', 'admin', 'super_admin'));
 router.use('/api/drivers', driverRoutes);
 
-// ===== مسیرهای بازارچه (09-marketplace) =====
+// ===== مسیرهای بازارچه (07-marketplace) =====
 // بازارچه روی 3012 — جلوگیری از تداخل با سرویس‌های دیگر (AdminPanel روی 3002)
 // مسیرهای سرویس مقصد: /api/v1/marketplace/products | /products/:id | /health
 const marketplaceProxy = createProxyMiddleware({
@@ -132,7 +132,7 @@ const marketplaceProxy = createProxyMiddleware({
 });
 router.use('/api/v1/marketplace', marketplaceProxy);
 
-// ===== مسیرهای تبلیغات (10-ads-service) =====
+// ===== مسیرهای تبلیغات (08-ads-service) =====
 // تبلیغات روی 3013 — جدا از سایر سرویس‌ها
 // مسیرهای سرویس مقصد: /api/v1/ads/campaigns | /campaigns/:id | /health
 const adsProxy = createProxyMiddleware({
@@ -147,15 +147,15 @@ const adsProxy = createProxyMiddleware({
 });
 router.use('/api/v1/ads', adsProxy);
 
-// ===== مسیرهای موتور قیمت‌گذاری (15-pricing-engine) =====
+// ===== مسیرهای موتور قیمت‌گذاری (14-pricing-engine) =====
 // روتر زنده‌ی موتور قیمت‌گذاری با تزریق Pool مشترک PostgreSQL تا از بیرون
 // (از طریق Gateway) مستقیماً قابل فراخوانی باشد.
-const PricingRepository = require('../15-pricing-engine/infrastructure/PricingRepository');
-const GenerateQuoteUseCase = require('../15-pricing-engine/application/GenerateQuoteUseCase');
-const GetQuoteUseCase = require('../15-pricing-engine/application/GetQuoteUseCase');
-const ConsumeQuoteUseCase = require('../15-pricing-engine/application/ConsumeQuoteUseCase');
-const PricingController = require('../15-pricing-engine/presentation/PricingController');
-const createPricingRouter = require('../15-pricing-engine/presentation/PricingRouter');
+const PricingRepository = require('../14-pricing-engine/infrastructure/PricingRepository');
+const GenerateQuoteUseCase = require('../14-pricing-engine/application/GenerateQuoteUseCase');
+const GetQuoteUseCase = require('../14-pricing-engine/application/GetQuoteUseCase');
+const ConsumeQuoteUseCase = require('../14-pricing-engine/application/ConsumeQuoteUseCase');
+const PricingController = require('../14-pricing-engine/presentation/PricingController');
+const createPricingRouter = require('../14-pricing-engine/presentation/PricingRouter');
 
 const pricingPool = getPool();
 const pricingRepository = new PricingRepository(pricingPool);
@@ -172,34 +172,34 @@ const pricingRouter = createPricingRouter(pricingController);
 // (هیچ مسیر عمومی مانند لیست ارزها در PricingRouter تعریف نشده است)
 router.use('/api/v1/pricing', authenticate, pricingRouter);
 
-// ===== مسیرهای موتور حمل‌ونقل یکپارچه (16-mobility-engine) =====
-const TripRepository = require('../16-mobility-engine/infrastructure/TripRepository');
-const CreateTripUseCase = require('../16-mobility-engine/application/CreateTripUseCase');
-const AcceptTripUseCase = require('../16-mobility-engine/application/AcceptTripUseCase');
-const ArriveAtPickupUseCase = require('../16-mobility-engine/application/ArriveAtPickupUseCase');
-const StartTripUseCase = require('../16-mobility-engine/application/StartTripUseCase');
-const EndTripUseCase = require('../16-mobility-engine/application/EndTripUseCase');
-const CancelTripUseCase = require('../16-mobility-engine/application/CancelTripUseCase');
-const TripController = require('../16-mobility-engine/presentation/TripController');
-const createTripRouter = require('../16-mobility-engine/presentation/TripRouter');
-// (P13-2) پیشنهاد سفر + قفل توزیعشده روی Redis
-const TripOfferRepository = require('../16-mobility-engine/infrastructure/redis/TripOfferRepository');
+// ===== مسیرهای موتور حمل‌ونقل یکپارچه (15-mobility-engine) =====
+const TripRepository = require('../15-mobility-engine/infrastructure/TripRepository');
+const CreateTripUseCase = require('../15-mobility-engine/application/CreateTripUseCase');
+const AcceptTripUseCase = require('../15-mobility-engine/application/AcceptTripUseCase');
+const ArriveAtPickupUseCase = require('../15-mobility-engine/application/ArriveAtPickupUseCase');
+const StartTripUseCase = require('../15-mobility-engine/application/StartTripUseCase');
+const EndTripUseCase = require('../15-mobility-engine/application/EndTripUseCase');
+const CancelTripUseCase = require('../15-mobility-engine/application/CancelTripUseCase');
+const TripController = require('../15-mobility-engine/presentation/TripController');
+const createTripRouter = require('../15-mobility-engine/presentation/TripRouter');
+// (P13-2) پیشنهاد سفر + قفل توزیع‌شده روی Redis
+const TripOfferRepository = require('../15-mobility-engine/infrastructure/redis/TripOfferRepository');
 
 const tripPool = getPool();
 // (P12) Outbox: هر رویداد دامنه در همان تراکنش تغییر وضعیت ثبت و سپس توسط
 // OutboxRelay به EventBus منتشر می‌شود (Transactional Outbox).
-const { OutboxRepository } = require('../00-infrastructure/events/OutboxRepository');
+const { OutboxRepository } = require('../33-infrastructure/events/OutboxRepository');
 const outboxRepository = new OutboxRepository({ pool: tripPool });
 const tripRepository = new TripRepository(tripPool, { outboxRepository });
-// ===== (P6-2) Fare Quote Store ضد-دستکاری (18-pricing-service) =====
-const { createRedisClient } = require('../18-pricing-service/infrastructure/redisClient');
-const DemandSupplyTracker = require('../18-pricing-service/infrastructure/DemandSupplyTracker').DemandSupplyTracker;
-const CalculateFareUseCase = require('../18-pricing-service/application/CalculateFareUseCase').CalculateFareUseCase;
-const { FareQuoteStore } = require('../18-pricing-service/infrastructure/FareQuoteStore');
+// ===== (P6-2) Fare Quote Store ضد-دستکاری (16-pricing-service) =====
+const { createRedisClient } = require('../16-pricing-service/infrastructure/redisClient');
+const DemandSupplyTracker = require('../16-pricing-service/infrastructure/DemandSupplyTracker').DemandSupplyTracker;
+const CalculateFareUseCase = require('../16-pricing-service/application/CalculateFareUseCase').CalculateFareUseCase;
+const { FareQuoteStore } = require('../16-pricing-service/infrastructure/FareQuoteStore');
 // P2-1 (Event-Driven): انتشار رویدادهای دامنه سفر روی EventBus مرکزی
 // (بدون وابستگی مستقیم Mobility به Wallet). امضای Envelope مرکزی:
 // { event, data, timestamp } — بنابراین adapter باید (event, data) را بگیرد.
-const mobilityEventBus = require('../16-mobility-engine/infrastructure/events/event-bus');
+const mobilityEventBus = require('../15-mobility-engine/infrastructure/events/event-bus');
 const emitTripEvent = (event, data) => mobilityEventBus.publish(event, data);
 const pricingRedisClient = createRedisClient();
 const demandSupplyTracker = new DemandSupplyTracker(pricingRedisClient);
@@ -257,13 +257,13 @@ router.get(
   }
 );
 
-// ===== (P13-1) مسیرهای مکانیابی رانندگان — 17-location-service =====
+// ===== (P13-1) مسیرهای مکانیابی رانندگان — 24-location-service =====
 // POST /api/v1/location/update : ثبت/به‌روزرسانی موقعیت راننده در Redis GEO (GEOADD + TTL)
 // GET  /api/v1/location/nearby : جستجوی رانندگان اطراف (GEOSEARCH + WITHDIST ASC)
 // امنیت: iamAuthenticate (RS256) + iamAuthorize('driver:location:update') برای راننده
-const { RedisGeoRepository } = require('../17-location-service/infrastructure/RedisGeoRepository');
-const { FindNearbyDriversUseCase } = require('../17-location-service/application/FindNearbyDriversUseCase');
-const { createLocationRoutes } = require('../17-location-service/routes/location.routes');
+const { RedisGeoRepository } = require('../24-location-service/infrastructure/RedisGeoRepository');
+const { FindNearbyDriversUseCase } = require('../24-location-service/application/FindNearbyDriversUseCase');
+const { createLocationRoutes } = require('../24-location-service/routes/location.routes');
 const geoRepository = new RedisGeoRepository({ redisClient: pricingRedisClient });
 const locationRoutes = createLocationRoutes({
   geoRepository,
@@ -274,10 +274,10 @@ const locationRoutes = createLocationRoutes({
 });
 router.use('/api/v1/location', locationRoutes);
 
-// ===== (P13-2) مسیرهای توزیع سفر — 16-mobility-engine =====
+// ===== (P13-2) مسیرهای توزیع سفر — 15-mobility-engine =====
 // POST /api/v1/dispatch/trips/:tripId/accept
 // امنیت: iamAuthenticate (RS256) + الزام نقش DRIVER؛ driverId از توکن استخراج میشود.
-const { createDispatchRoutes } = require('../16-mobility-engine/routes/dispatch.routes');
+const { createDispatchRoutes } = require('../15-mobility-engine/routes/dispatch.routes');
 const dispatchRoutes = createDispatchRoutes({
   acceptTripUseCase,
   iamAuthenticate,
@@ -289,7 +289,7 @@ router.use('/api/v1/dispatch', dispatchRoutes);
 // انتشار تضمینشده رویدادهای ثبتشده در `outbox_events` روی EventBus.
 // در محیط production با OUTBOX_RELAY_ENABLED=true فعال میشود.
 if (String(process.env.OUTBOX_RELAY_ENABLED || '').toLowerCase() === 'true') {
-  const OutboxRelay = require('../01-core-system/OutboxRelay');
+  const OutboxRelay = require('../31-core-system/OutboxRelay');
   const outboxRelay = new OutboxRelay({
     outboxRepository,
     eventBus: mobilityEventBus,
@@ -299,9 +299,9 @@ if (String(process.env.OUTBOX_RELAY_ENABLED || '').toLowerCase() === 'true') {
   console.log('[gateway] OutboxRelay started (interval 1s)');
 }
 
-// ===== تخمین قیمت داینامیک سفر (18-pricing-service, P6-1/P6-2) =====
+// ===== تخمین قیمت داینامیک سفر (16-pricing-service, P6-1/P6-2) =====
 // (P10-1) DynamicConfigStore برای خواندن تنظیمات پویا از Redis به جای config استاتیک
-const { DynamicConfigStore } = require('../14-config-system/infrastructure/DynamicConfigStore');
+const { DynamicConfigStore } = require('../13-config-system/infrastructure/DynamicConfigStore');
 const dynamicConfigStore = new DynamicConfigStore({
   redisClient: pricingRedisClient,
   defaults: {
@@ -324,10 +324,10 @@ try {
     max: 5,
     connectionTimeoutMillis: 2000,
   });
-  const { PromoCode } = require('../23-promo-service/models/PromoCode');
-  const { PromoUsage } = require('../23-promo-service/models/PromoUsage');
-  const { ValidatePromoUseCase } = require('../23-promo-service/application/ValidatePromoUseCase');
-  const { TripCompletedHandler } = require('../23-promo-service/handlers/TripCompleted.handler');
+  const { PromoCode } = require('../21-promo-service/models/PromoCode');
+  const { PromoUsage } = require('../21-promo-service/models/PromoUsage');
+  const { ValidatePromoUseCase } = require('../21-promo-service/application/ValidatePromoUseCase');
+  const { TripCompletedHandler } = require('../21-promo-service/handlers/TripCompleted.handler');
   validatePromoUseCase = new ValidatePromoUseCase({
     promoCodeModel: new PromoCode(promoPool),
     promoUsageModel: new PromoUsage(promoPool),
@@ -347,9 +347,9 @@ try {
 }
 const calculateFareUseCase = new CalculateFareUseCase({ demandSupplyTracker, fareQuoteStore, dynamicConfigStore, promoService: validatePromoUseCase });
 
-// (P10-1) مسیرهای مدیریت تنظیمات پویا (22-admin-service)
-const { createConfigRoutes } = require('../22-admin-service/routes/config.routes');
-const { ConfigController } = require('../22-admin-service/controllers/ConfigController');
+// (P10-1) مسیرهای مدیریت تنظیمات پویا (20-admin-service)
+const { createConfigRoutes } = require('../20-admin-service/routes/config.routes');
+const { ConfigController } = require('../20-admin-service/controllers/ConfigController');
 const configController = new ConfigController({
   configStore: dynamicConfigStore,
   editableKeys: ['trip.baseFare', 'trip.perKmRate', 'trip.maxSurge', 'wallet.currency'],

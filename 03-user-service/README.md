@@ -7,8 +7,8 @@
 
 ## Communication with Modules
 - Related to: 04-auth-service (Authentication)
-- Related to: 16-mobility-engine (Trips)
-- Related to: 05-wallet-service (Wallet)
+- Related to: 15-mobility-engine (Trips)
+- Related to: 04-wallet-service (Wallet)
 
 ## Files
 - `controllers/user.controller.js` - User controller
