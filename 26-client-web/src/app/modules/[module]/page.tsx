@@ -1,4 +1,5 @@
 import { getModules, getModuleTitle } from '@/modules/registry';
+import Link from 'next/link';
 
 interface ModulePageProps {
   params: Promise<{ module: string }>;
@@ -7,7 +8,7 @@ interface ModulePageProps {
 export default async function ModulePlaceholder({ params }: ModulePageProps) {
   const { module: modId } = await params;
   const modules = getModules();
-  const found = modules.find((m) => m.id === modId) || null;
+  const found = modules.find((m) => m.id === modId) || { id: modId, path: '', enabled: false };
 
   return (
     <main

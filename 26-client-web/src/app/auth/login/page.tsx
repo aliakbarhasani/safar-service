@@ -7,6 +7,7 @@ import config from "@/config/app-config.json";
 import { ApiError, getErrorMessage, requestOtp } from "@/services/api";
 import Button from "@/components/Button";
 import Input from "@/components/Input";
+import { isSupportedMobilePhone, normalizeMobilePhone } from "@/lib/phone";
 
 export default function LoginPage() {
   const router = useRouter();

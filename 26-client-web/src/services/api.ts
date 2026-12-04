@@ -75,7 +75,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
       (body as ApiResponse<unknown>)?.message ||
       (body as { error?: string })?.error ||
       `خطا در ارتباط با سرور (${response.status})`;
-    throw new ApiError(msg, response.status);
+    throw new ApiError(msg, response.status, (body as { code?: string })?.code);
   }
 
   return response.json() as Promise<T>;

@@ -4,7 +4,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import config from "@/config/app-config.json";
-import { ApiError, getErrorMessage, verifyOtp } from "@/services/api";
+import { ApiError, getErrorMessage, requestOtp, verifyOtp } from "@/services/api";
 import { useAuth } from "@/context/AuthContext";
 import Button from "@/components/Button";
 import Input from "@/components/Input";
@@ -29,6 +29,13 @@ export default function OtpPage() {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState("");
   const [serverError, setServerError] = useState("");
+  const [resendIn, setResendIn] = useState(0);
+
+  useEffect(() => {
+    if (resendIn <= 0) return;
+    const timer = window.setInterval(() => setResendIn((value) => Math.max(0, value - 1)), 1000);
+    return () => window.clearInterval(timer);
+  }, [resendIn]);
 
   useEffect(() => {
     if (!phoneNumber) {
@@ -89,6 +96,22 @@ export default function OtpPage() {
       } else {
         setServerError(getErrorMessage(err, config.texts.auth.errors.serverError));
       }
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleResend = async () => {
+    if (!phoneNumber || resendIn > 0) return;
+    setError("");
+    setServerError("");
+    setIsLoading(true);
+    try {
+      await requestOtp(phoneNumber);
+      setResendIn(60);
+      setServerError("کد جدید ارسال شد.");
+    } catch (err: unknown) {
+      setServerError(getErrorMessage(err, config.texts.auth.errors.serverError));
     } finally {
       setIsLoading(false);
     }
@@ -158,12 +181,11 @@ export default function OtpPage() {
 
         <p className="text-center text-sm text-[#64748b] mt-6">
           {config.texts.auth.resendOtp}{" "}
-          <Link
-            href="/auth/login"
-            className="text-[#1e40af] font-medium hover:underline"
-          >
-            {config.texts.auth.sendOtpButton}
-          </Link>
+          <button type="button" onClick={handleResend} disabled={isLoading || resendIn > 0} className="text-[#1e40af] font-medium hover:underline disabled:text-slate-400">
+            {resendIn > 0 ? `ارسال مجدد تا ${resendIn} ثانیه` : config.texts.auth.sendOtpButton}
+          </button>
+          <span className="mx-1">|</span>
+          <Link href="/auth/login" className="text-slate-600 hover:underline">تغییر شماره</Link>
         </p>
       </div>
     </div>

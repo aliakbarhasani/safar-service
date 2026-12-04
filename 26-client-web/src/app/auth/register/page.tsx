@@ -4,9 +4,10 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import config from "@/config/app-config.json";
-import { ApiError, getErrorMessage, registerUser } from "@/services/api";
+import { ApiError, getErrorMessage, registerUser, requestOtp } from "@/services/api";
 import Button from "@/components/Button";
 import Input from "@/components/Input";
+import { isSupportedMobilePhone, normalizeMobilePhone } from "@/lib/phone";
 
 export default function RegisterPage() {
   const router = useRouter();
@@ -32,6 +33,9 @@ export default function RegisterPage() {
       newErrors.phoneNumber = config.texts.auth.errors.required;
     } else if (!isSupportedMobilePhone(normalizedPhone)) {
       newErrors.phoneNumber = config.texts.auth.errors.invalidPhone;
+    }
+    if (!email.trim()) {
+      newErrors.email = config.texts.auth.errors.required;
     }
     if (email && !/^\S+@\S+\.\S+$/.test(email)) {
       newErrors.email = config.texts.auth.errors.invalidEmail;
@@ -64,14 +68,18 @@ export default function RegisterPage() {
               globalThis.crypto.getRandomValues(bytes);
               return `pw-${Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")}`;
             })();
+      const normalizedPhone = normalizeMobilePhone(phoneNumber);
       await registerUser({
-        phoneNumber: normalizeMobilePhone(phoneNumber),
+        phoneNumber: normalizedPhone,
         firstName: firstName.trim(),
         lastName: lastName.trim(),
         email: email.trim() || undefined,
         password: generatedPassword,
       });
-      localStorage.setItem("login_phone", normalizeMobilePhone(phoneNumber));
+      // Registration does not create an authenticated session. Start the same
+      // OTP verification flow used by login so the account is usable immediately.
+      await requestOtp(normalizedPhone);
+      localStorage.setItem("login_phone", normalizedPhone);
       router.push("/auth/otp");
     } catch (err: unknown) {
       if (err instanceof ApiError && err.status === 429) {
@@ -145,7 +153,7 @@ export default function RegisterPage() {
 
           <Input
             type="email"
-            label={config.texts.auth.emailLabel}
+            label="ایمیل"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             error={errors.email}

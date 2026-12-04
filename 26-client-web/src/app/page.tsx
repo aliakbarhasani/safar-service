@@ -1,6 +1,40 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
 import { appModules } from "@/config/modules.config";
-import { Car, Truck, ShoppingBag, Map, Wallet, LayoutGrid, type LucideIcon } from "lucide-react";
+import {
+  ArrowLeft,
+  Bus,
+  CarFront,
+  Check,
+  ChevronLeft,
+  CircleHelp,
+  CloudSun,
+  Compass,
+  Globe2,
+  Car,
+  Truck,
+  ShoppingBag,
+  Map,
+  MapPinned,
+  Package,
+  Plane,
+  ShieldCheck,
+  Search,
+  ShoppingBasket,
+  Smartphone,
+  Store,
+  Wallet,
+  X,
+  Zap,
+  type LucideIcon,
+} from "lucide-react";
 import Link from "next/link";
+
+type InstallPromptEvent = Event & {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
+};
 
 const IconMap: Record<string, LucideIcon> = {
   Car,
