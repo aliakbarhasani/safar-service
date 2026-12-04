@@ -2,12 +2,15 @@ const express = require('express');
 const AdminController = require('../controllers/AdminController');
 const router = express.Router();
 const ctrl = new AdminController();
+const { authenticate, authorize } = require('../../../17-rbac-service/presentation/middleware/rbac.middleware');
 
 // ── Health & Root ─────────────────────────────────────────────────
 router.get('/health', (req, res) => ctrl.getHealth(req, res));
 router.get('/', (req, res) => ctrl.getRoot(req, res));
 
 // ── Dashboard ─────────────────────────────────────────────────────
+// SECURITY: all administrative data/actions require an authenticated admin.
+router.use(['/dashboard', '/users', '/users/:id', '/trips', '/trips/:id'], authenticate, authorize('admin', 'super_admin'));
 router.get('/dashboard', (req, res, next) => ctrl.getDashboard(req, res, next));
 
 // ── User Management ───────────────────────────────────────────────

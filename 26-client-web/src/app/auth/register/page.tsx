@@ -18,15 +18,9 @@ export default function RegisterPage() {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [serverError, setServerError] = useState("");
 
-  // Persian digits to Latin digits for API
-  const toEnglishDigits = (value: string) => {
-    const faDigits = "۰۱۲۳۴۵۶۷۸۹";
-    return value.replace(/[۰-۹]/g, (d) => String(faDigits.indexOf(d)));
-  };
-
   const validateForm = () => {
     const newErrors: Record<string, string> = {};
-    const normalizedPhone = toEnglishDigits(phoneNumber).trim();
+    const normalizedPhone = normalizeMobilePhone(phoneNumber);
 
     if (!firstName.trim()) {
       newErrors.firstName = config.texts.auth.errors.required;
@@ -36,11 +30,11 @@ export default function RegisterPage() {
     }
     if (!normalizedPhone) {
       newErrors.phoneNumber = config.texts.auth.errors.required;
-    } else if (!/^09\d{9}$/.test(normalizedPhone)) {
+    } else if (!isSupportedMobilePhone(normalizedPhone)) {
       newErrors.phoneNumber = config.texts.auth.errors.invalidPhone;
     }
     if (email && !/^\S+@\S+\.\S+$/.test(email)) {
-      newErrors.email = config.texts.auth.errors.invalidPhone;
+      newErrors.email = config.texts.auth.errors.invalidEmail;
     }
 
     setErrors(newErrors);
@@ -60,17 +54,24 @@ export default function RegisterPage() {
       // قرارداد بک‌اند پسورد را الزامی می‌داند؛ ورود واقعی از مسیر OTP است،
       // پس یک رمز تصادفی تولید می‌کنیم (فقط hash آن در DB ذخیره می‌شود).
       const generatedPassword =
-        typeof crypto !== "undefined" && "randomUUID" in crypto
-          ? crypto.randomUUID()
-          : `pw-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+        typeof globalThis.crypto?.randomUUID === "function"
+          ? globalThis.crypto.randomUUID()
+          : (() => {
+              if (typeof globalThis.crypto?.getRandomValues !== "function") {
+                throw new Error("Secure random generator is unavailable");
+              }
+              const bytes = new Uint8Array(24);
+              globalThis.crypto.getRandomValues(bytes);
+              return `pw-${Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")}`;
+            })();
       await registerUser({
-        phoneNumber: toEnglishDigits(phoneNumber).trim(),
+        phoneNumber: normalizeMobilePhone(phoneNumber),
         firstName: firstName.trim(),
         lastName: lastName.trim(),
         email: email.trim() || undefined,
         password: generatedPassword,
       });
-      localStorage.setItem("login_phone", toEnglishDigits(phoneNumber).trim());
+      localStorage.setItem("login_phone", normalizeMobilePhone(phoneNumber));
       router.push("/auth/otp");
     } catch (err: unknown) {
       if (err instanceof ApiError && err.status === 429) {
@@ -84,11 +85,11 @@ export default function RegisterPage() {
   };
 
   return (
-    <div className="flex-1 flex items-center justify-center bg-gradient-to-br from-[#1e40af] via-[#1e3a8a] to-[#0f172a] p-4">
+    <div className="flex-1 flex items-center justify-center bg-gradient-to-br from-[#0f766e] via-[#115e59] to-[#0f172a] p-4">
       <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl p-8">
         {/* Logo */}
         <div className="flex justify-center mb-6">
-          <div className="w-16 h-16 rounded-xl bg-gradient-to-br from-[#1e40af] to-[#3b82f6] flex items-center justify-center shadow-lg">
+          <div className="w-16 h-16 rounded-xl bg-gradient-to-br from-[#0f766e] to-[#14b8a6] flex items-center justify-center shadow-lg">
             <svg
               className="w-9 h-9 text-white"
               fill="none"
@@ -136,8 +137,9 @@ export default function RegisterPage() {
             value={phoneNumber}
             onChange={(e) => setPhoneNumber(e.target.value)}
             error={errors.phoneNumber}
-            inputMode="numeric"
-            maxLength={11}
+            inputMode="tel"
+            maxLength={20}
+            autoComplete="tel"
             dir="ltr"
           />
 
@@ -170,7 +172,7 @@ export default function RegisterPage() {
           {config.texts.auth.loginLink}{" "}
           <Link
             href="/auth/login"
-            className="text-[#1e40af] font-medium hover:underline"
+            className="text-[#0f766e] font-medium hover:underline"
           >
             {config.texts.auth.loginTitle}
           </Link>

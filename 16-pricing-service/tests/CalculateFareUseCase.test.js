@@ -37,6 +37,31 @@ describe('CalculateFareUseCase (P6-1)', () => {
     expect(res.geohash).toHaveLength(5);
   });
 
+  test('uses the configured base fare when no dynamic config store is injected', async () => {
+    const config = require('../../14-config-system/server.config');
+    const uc = new CalculateFareUseCase({ demandSupplyTracker: stubTracker(0) });
+    const res = await uc.execute({ ...TEHRAN_A, perKmRate: 0 });
+    expect(res.estimatedFare).toBe(Math.round(config.trip.baseFare));
+  });
+
+  test('rejects negative dynamic fare configuration instead of calculating a negative fare', async () => {
+    const uc = new CalculateFareUseCase({
+      demandSupplyTracker: stubTracker(0),
+      dynamicConfigStore: { getConfig: async (key, fallback) => key === 'trip.perKmRate' ? -1 : fallback },
+    });
+    await expect(uc.execute({ ...TEHRAN_A }))
+      .rejects.toMatchObject({ statusCode: 503, code: 'FARE_CONFIG_INVALID' });
+  });
+
+  test('preserves a zero base fare from dynamic configuration', async () => {
+    const uc = new CalculateFareUseCase({
+      demandSupplyTracker: stubTracker(0),
+      dynamicConfigStore: { getConfig: async (key, fallback) => key === 'trip.baseFare' ? 0 : fallback },
+    });
+    const res = await uc.execute({ ...TEHRAN_A, perKmRate: 1000 });
+    expect(res.estimatedFare).toBe(Math.round(res.distance * 1000));
+  });
+
   test('surge ratio 1.5 is applied to final fare', async () => {
     const uc = new CalculateFareUseCase({ demandSupplyTracker: stubTracker(1.5) });
     const res = await uc.execute({ ...TEHRAN_A, perKmRate: 2000, baseFare: 15000 });
@@ -62,6 +87,141 @@ describe('CalculateFareUseCase (P6-1)', () => {
     const uc = new CalculateFareUseCase({ demandSupplyTracker: stubTracker(0) });
     await expect(uc.execute({ originLat: NaN, originLng: 51, destLat: 35, destLng: 51 }))
       .rejects.toMatchObject({ statusCode: 400, code: 'FARE_INVALID_COORDS' });
+  });
+
+  test('fails closed when quote storage is configured without the required SQL persistence', async () => {
+    const fareQuoteStore = { ttlSeconds: 300, save: jest.fn() };
+    const uc = new CalculateFareUseCase({
+      demandSupplyTracker: stubTracker(0),
+      fareQuoteStore,
+    });
+
+    await expect(uc.execute({ ...TEHRAN_A }))
+      .rejects.toMatchObject({ statusCode: 503, code: 'FARE_QUOTE_PERSISTENCE_UNAVAILABLE' });
+    expect(fareQuoteStore.save).not.toHaveBeenCalled();
+  });
+
+  test('does not return a usable estimate when SQL quote persistence fails', async () => {
+    const fareQuoteStore = { ttlSeconds: 300, save: jest.fn() };
+    const pricingRepository = {
+      saveFareQuote: jest.fn(async () => { throw new Error('database credentials leaked only to logs'); }),
+    };
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const uc = new CalculateFareUseCase({
+      demandSupplyTracker: stubTracker(0),
+      fareQuoteStore,
+      pricingRepository,
+    });
+
+    try {
+      await expect(uc.execute({ ...TEHRAN_A }))
+        .rejects.toMatchObject({ statusCode: 503, code: 'FARE_QUOTE_PERSISTENCE_FAILED' });
+      expect(fareQuoteStore.save).not.toHaveBeenCalled();
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  test('does not return a usable estimate when Redis quote persistence fails', async () => {
+    const fareQuoteStore = {
+      ttlSeconds: 300,
+      save: jest.fn(async () => { throw new Error('redis unavailable'); }),
+    };
+    const pricingRepository = {
+      saveFareQuote: jest.fn(async () => 'quote-1'),
+      expireUnpublishedFareQuote: jest.fn(async () => true),
+    };
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const uc = new CalculateFareUseCase({
+      demandSupplyTracker: stubTracker(0),
+      fareQuoteStore,
+      pricingRepository,
+    });
+
+    try {
+      await expect(uc.execute({ ...TEHRAN_A }))
+        .rejects.toMatchObject({ statusCode: 503, code: 'FARE_QUOTE_PERSISTENCE_FAILED' });
+      expect(pricingRepository.saveFareQuote).toHaveBeenCalledTimes(1);
+      expect(pricingRepository.expireUnpublishedFareQuote).toHaveBeenCalledTimes(1);
+      expect(pricingRepository.expireUnpublishedFareQuote).toHaveBeenCalledWith(expect.any(String));
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  test('preserves the original Redis failure when orphan quote cleanup also fails', async () => {
+    const fareQuoteStore = {
+      ttlSeconds: 300,
+      save: jest.fn(async () => { throw new Error('redis unavailable'); }),
+    };
+    const pricingRepository = {
+      saveFareQuote: jest.fn(async () => 'quote-1'),
+      expireUnpublishedFareQuote: jest.fn(async () => { throw new Error('database cleanup unavailable'); }),
+    };
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const uc = new CalculateFareUseCase({
+      demandSupplyTracker: stubTracker(0),
+      fareQuoteStore,
+      pricingRepository,
+    });
+
+    try {
+      await expect(uc.execute({ ...TEHRAN_A }))
+        .rejects.toMatchObject({ statusCode: 503, code: 'FARE_QUOTE_PERSISTENCE_FAILED' });
+      expect(pricingRepository.expireUnpublishedFareQuote).toHaveBeenCalledTimes(1);
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  test('requires an authenticated user before accepting a promo code', async () => {
+    const promoService = { execute: jest.fn() };
+    const uc = new CalculateFareUseCase({
+      demandSupplyTracker: stubTracker(0),
+      promoService,
+    });
+    await expect(uc.execute({ ...TEHRAN_A, promoCode: 'SAVE10' }))
+      .rejects.toMatchObject({ statusCode: 401, code: 'PROMO_AUTH_REQUIRED' });
+    expect(promoService.execute).not.toHaveBeenCalled();
+  });
+
+  test('fails closed for authenticated promo requests when no durable discount lifecycle exists', async () => {
+    const promoService = {
+      execute: jest.fn(async () => ({
+        valid: true,
+        code: 'SAVE10',
+        discountAmount: 500,
+        finalFare: 100,
+      })),
+    };
+    const uc = new CalculateFareUseCase({
+      demandSupplyTracker: stubTracker(0),
+      promoService,
+    });
+
+    await expect(uc.execute({
+      ...TEHRAN_A,
+      promoCode: 'SAVE10',
+      userId: 'user-1',
+    })).rejects.toMatchObject({ statusCode: 503, code: 'PROMO_QUOTE_UNSUPPORTED' });
+    expect(promoService.execute).not.toHaveBeenCalled();
+  });
+
+  test('does not discount a protected quote until promo data is persisted atomically', async () => {
+    const promoService = { execute: jest.fn() };
+    const fareQuoteStore = { ttlSeconds: 300, save: jest.fn() };
+    const uc = new CalculateFareUseCase({
+      demandSupplyTracker: stubTracker(0),
+      fareQuoteStore,
+      promoService,
+    });
+    await expect(uc.execute({
+      ...TEHRAN_A,
+      promoCode: 'SAVE10',
+      userId: 'user-1',
+    })).rejects.toMatchObject({ statusCode: 503, code: 'PROMO_QUOTE_UNSUPPORTED' });
+    expect(promoService.execute).not.toHaveBeenCalled();
+    expect(fareQuoteStore.save).not.toHaveBeenCalled();
   });
 
   test('computeSurge / haversineKm pure helpers', () => {

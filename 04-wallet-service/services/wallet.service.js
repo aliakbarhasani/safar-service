@@ -68,7 +68,7 @@ function validateCurrency(currencyId) {
 function publishBalanceChangedEvent(walletId, userId, amount, type, currencyId, availableBalance, frozenBalance, transactionId, description) {
   eventBus.publish('WalletBalanceChanged', {
     walletId: walletId.toString(),
-    userId: userId.toString(),
+    userId: userId == null ? null : userId.toString(),
     amount,
     type,
     currencyId,
@@ -87,7 +87,14 @@ function publishBalanceChangedEvent(walletId, userId, amount, type, currencyId, 
  * این تابع تراکنش‌محور است (نیازمند client)
  */
 async function getOrCreateWallet(client, userId, currencyId) {
-  let wallet = await Wallet.findByUserAndCurrency(userId, currencyId);
+  // Serialize wallet creation for this user/currency pair so concurrent
+  // settlements cannot both observe "missing" and race into the UNIQUE index.
+  await client.query(
+    'SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))',
+    [String(userId), String(currencyId)]
+  );
+
+  let wallet = await Wallet.findByUserAndCurrency(userId, currencyId, client);
 
   if (!wallet) {
     wallet = await Wallet.create({
@@ -98,7 +105,7 @@ async function getOrCreateWallet(client, userId, currencyId) {
       availableBalance: 0,
       frozenBalance: 0,
       status: 'active'
-    });
+    }, client);
   }
 
   if (wallet.status !== 'active') {
@@ -108,6 +115,20 @@ async function getOrCreateWallet(client, userId, currencyId) {
   return wallet;
 }
 
+
+async function getPlatformWallet(client, currencyId) {
+  // Platform wallets are system-owned rows with wallet_type='platform' and
+  // user_id=NULL. Never create a human wallet for a synthetic system user ID.
+  await client.query(
+    'SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))',
+    ['wallet-type:platform', String(currencyId)]
+  );
+  const wallet = await Wallet.findByTypeAndCurrency('platform', currencyId, client);
+  if (!wallet) {
+    throw new Error(`Platform wallet is not configured for currency ${currencyId}; run database migrations/seeds first`);
+  }
+  return wallet;
+}
 /**
  * اعتبارسنجی ورودی‌های متدهای اصلی
  */
@@ -175,10 +196,17 @@ async function depositFunds(userId, amount, currencyId = 'IRT', referenceId = nu
     throw new Error('User ID is required');
   }
 
-  return await pg.transaction(async (client) => {
+  const result = await pg.transaction(async (client) => {
     // 1. بررسی Idempotency
     if (referenceId) {
-      const existingTx = await Transaction.findByReferenceId(referenceId);
+      // Serialize requests that reuse an external reference before checking
+      // for an existing transaction. Otherwise concurrent retries can both
+      // pass the lookup and mutate the same wallet more than once.
+      await client.query(
+        'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',
+        [`wallet-reference:${String(referenceId)}`]
+      );
+      const existingTx = await Transaction.findByReferenceId(referenceId, client);
       if (existingTx) {
         throw new Error(`Duplicate transaction: referenceId '${referenceId}' already exists`);
       }
@@ -232,12 +260,6 @@ async function depositFunds(userId, amount, currencyId = 'IRT', referenceId = nu
       referenceId
     }, client);
 
-    // انتشار رویداد (بعد از commit موفق)
-    publishBalanceChangedEvent(
-      wallet.id, userId, amount, 'CREDIT', currencyId,
-      availableAfter, frozenAfter, tx.id, description
-    );
-
     return {
       success: true,
       message: 'Deposit successful',
@@ -249,9 +271,26 @@ async function depositFunds(userId, amount, currencyId = 'IRT', referenceId = nu
       availableBalance: availableAfter,
       frozenBalance: frozenAfter,
       transactionId: tx.id,
-      referenceId
+      referenceId,
+      event: {
+        walletId: wallet.id, userId, amount, currencyId,
+        availableBalance: availableAfter, frozenBalance: frozenAfter,
+        transactionId: tx.id, description: description || 'Wallet deposit',
+      }
     };
   });
+
+  try {
+    const event = result.event;
+    publishBalanceChangedEvent(
+      event.walletId, event.userId, event.amount, 'CREDIT', event.currencyId,
+      event.availableBalance, event.frozenBalance, event.transactionId, event.description
+    );
+  } catch (error) {
+    console.error('[WalletService] Failed to publish WalletBalanceChanged after deposit commit:', error && error.message);
+  }
+  const { event, ...publicResult } = result;
+  return publicResult;
 }
 
 /**
@@ -267,17 +306,24 @@ async function withdrawFunds(userId, amount, currencyId = 'IRT', referenceId = n
     throw new Error('User ID is required');
   }
 
-  return await pg.transaction(async (client) => {
+  const result = await pg.transaction(async (client) => {
     // 1. بررسی Idempotency
     if (referenceId) {
-      const existingTx = await Transaction.findByReferenceId(referenceId);
+      // Serialize requests that reuse an external reference before checking
+      // for an existing transaction. Otherwise concurrent retries can both
+      // pass the lookup and mutate the same wallet more than once.
+      await client.query(
+        'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',
+        [`wallet-reference:${String(referenceId)}`]
+      );
+      const existingTx = await Transaction.findByReferenceId(referenceId, client);
       if (existingTx) {
         throw new Error(`Duplicate transaction: referenceId '${referenceId}' already exists`);
       }
     }
 
     // 2. دریافت کیف پول
-    const wallet = await Wallet.findByUserAndCurrency(userId, currencyId);
+    const wallet = await Wallet.findByUserAndCurrency(userId, currencyId, client);
     if (!wallet) {
       throw new Error(`No wallet found for user ${userId} in currency ${currencyId}`);
     }
@@ -338,12 +384,6 @@ async function withdrawFunds(userId, amount, currencyId = 'IRT', referenceId = n
       referenceId
     }, client);
 
-    // انتشار رویداد
-    publishBalanceChangedEvent(
-      wallet.id, userId, amount, 'DEBIT', currencyId,
-      availableAfter, frozenAfter, tx.id, description
-    );
-
     return {
       success: true,
       message: 'Withdrawal successful',
@@ -355,9 +395,26 @@ async function withdrawFunds(userId, amount, currencyId = 'IRT', referenceId = n
       availableBalance: availableAfter,
       frozenBalance: frozenAfter,
       transactionId: tx.id,
-      referenceId
+      referenceId,
+      event: {
+        walletId: wallet.id, userId, amount, type: 'DEBIT', currencyId,
+        availableBalance: availableAfter, frozenBalance: frozenAfter,
+        transactionId: tx.id, description
+      }
     };
   });
+
+  try {
+    const event = result.event;
+    publishBalanceChangedEvent(
+      event.walletId, event.userId, event.amount, event.type, event.currencyId,
+      event.availableBalance, event.frozenBalance, event.transactionId, event.description
+    );
+  } catch (error) {
+    console.error('[WalletService] Failed to publish WalletBalanceChanged after withdrawal commit:', error && error.message);
+  }
+  const { event, ...publicResult } = result;
+  return publicResult;
 }
 
 /**
@@ -369,14 +426,103 @@ async function withdrawFunds(userId, amount, currencyId = 'IRT', referenceId = n
  *   3. دو تراکنش (DEBIT و CREDIT) ثبت می‌کند
  *   4. دو ثبت در wallet_ledger (transfer_out, transfer_in)
  */
-async function transferFunds(senderId, receiverId, amount, currencyId = 'IRT', description = '') {
+async function transferFunds(senderId, receiverId, amount, currencyId = 'IRT', description = '', referenceId = null) {
   validateAmount(amount);
   validateCurrency(currencyId);
   validateUserIds(senderId, receiverId);
 
-  return await pg.transaction(async (client) => {
+  const senderReferenceId = referenceId ? `${referenceId}:sender` : null;
+  const receiverReferenceId = referenceId ? `${referenceId}:receiver` : null;
+
+  const result = await pg.transaction(async (client) => {
+    if (referenceId) {
+      // Serialize requests sharing a transfer reference. This closes the race
+      // between "check existing" and the first ledger write.
+      await client.query(
+        'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',
+        [`wallet-transfer:${String(referenceId)}`]
+      );
+
+      const existingResult = await client.query(
+        `SELECT
+           t.id, t.wallet_id, t.user_id, t.amount, t.currency_id, t.type,
+           t.description, t.status, t.reference_id, c.code AS currency_code,
+           wl.id AS ledger_id, wl.balance_after, wl.available_after, wl.frozen_after
+         FROM transactions t
+         JOIN currencies c ON c.id = t.currency_id
+         LEFT JOIN wallet_ledger wl
+           ON wl.transaction_id = t.id AND wl.reference_id = t.reference_id
+         WHERE t.reference_id = $1 OR t.reference_id = $2
+         ORDER BY t.reference_id
+         FOR UPDATE OF t`,
+        [senderReferenceId, receiverReferenceId]
+      );
+      const existingRows = existingResult.rows || [];
+      if (existingRows.length > 0) {
+        const senderTx = existingRows.find((row) => row.reference_id === senderReferenceId);
+        const receiverTx = existingRows.find((row) => row.reference_id === receiverReferenceId);
+
+        if (!senderTx || !receiverTx) {
+          throw new Error('IDEMPOTENCY_STATE_INCOMPLETE: transfer records are incomplete; manual reconciliation is required');
+        }
+
+        const expectedSenderDescription = description || `Transfer to user ${receiverId}`;
+        const expectedReceiverDescription = description || `Transfer from user ${senderId}`;
+        const amountMatches = Number(senderTx.amount) === amount && Number(receiverTx.amount) === amount;
+        const currencyMatches = [senderTx, receiverTx].every((row) =>
+          row.currency_code === currencyId || String(row.currency_id) === String(currencyId)
+        );
+        const samePayload =
+          String(senderTx.user_id) === String(senderId) &&
+          String(receiverTx.user_id) === String(receiverId) &&
+          senderTx.type === 'DEBIT' &&
+          receiverTx.type === 'CREDIT' &&
+          senderTx.status === 'success' &&
+          receiverTx.status === 'success' &&
+          amountMatches &&
+          currencyMatches &&
+          senderTx.description === expectedSenderDescription &&
+          receiverTx.description === expectedReceiverDescription &&
+          String(senderTx.currency_id) === String(receiverTx.currency_id);
+
+        if (!samePayload) {
+          throw new Error('IDEMPOTENCY_KEY_REUSED: this transfer key was already used with a different payload');
+        }
+        if (!senderTx.ledger_id || !receiverTx.ledger_id) {
+          throw new Error('IDEMPOTENCY_LEDGER_INCOMPLETE: transfer ledger records are incomplete; manual reconciliation is required');
+        }
+
+        // Reconstruct the original response from immutable transaction/ledger
+        // records. Do not mutate balances or publish duplicate balance events.
+        return {
+          success: true,
+          message: 'Transfer successful',
+          sender: {
+            walletId: senderTx.wallet_id,
+            userId: senderId,
+            balance: Number(senderTx.balance_after),
+            availableBalance: Number(senderTx.available_after),
+            frozenBalance: Number(senderTx.frozen_after),
+            transactionId: senderTx.id
+          },
+          receiver: {
+            walletId: receiverTx.wallet_id,
+            userId: receiverId,
+            balance: Number(receiverTx.balance_after),
+            availableBalance: Number(receiverTx.available_after),
+            frozenBalance: Number(receiverTx.frozen_after),
+            transactionId: receiverTx.id
+          },
+          amount: Number(senderTx.amount),
+          currencyId,
+          description: description || 'Internal transfer',
+          referenceId,
+          events: []
+        };
+      }
+    }
     // 1. بازیابی کیف پول فرستنده (باید وجود داشته باشد)
-    const senderWallet = await Wallet.findByUserAndCurrency(senderId, currencyId);
+    const senderWallet = await Wallet.findByUserAndCurrency(senderId, currencyId, client);
     if (!senderWallet) {
       throw new Error(`No wallet found for sender ${senderId} in currency ${currencyId}`);
     }
@@ -408,7 +554,7 @@ async function transferFunds(senderId, receiverId, amount, currencyId = 'IRT', d
     const senderFrozenAfter = parseFloat(updatedSender.frozen_balance);
 
     // 5. ایجاد یا دریافت کیف پول گیرنده
-    let receiverWallet = await Wallet.findByUserAndCurrency(receiverId, currencyId);
+    let receiverWallet = await Wallet.findByUserAndCurrency(receiverId, currencyId, client);
     if (!receiverWallet) {
       receiverWallet = await Wallet.create({
         userId: receiverId,
@@ -418,7 +564,7 @@ async function transferFunds(senderId, receiverId, amount, currencyId = 'IRT', d
         availableBalance: 0,
         frozenBalance: 0,
         status: 'active'
-      });
+      }, client);
     }
 
     const receiverBalanceBefore = parseFloat(receiverWallet.balance);
@@ -444,7 +590,8 @@ async function transferFunds(senderId, receiverId, amount, currencyId = 'IRT', d
       currencyId,
       type: 'DEBIT',
       description: description || `Transfer to user ${receiverId}`,
-      status: 'success'
+      status: 'success',
+      referenceId: senderReferenceId
     }, client);
 
     // 8. ثبت تراکنش CREDIT برای گیرنده
@@ -455,7 +602,8 @@ async function transferFunds(senderId, receiverId, amount, currencyId = 'IRT', d
       currencyId,
       type: 'CREDIT',
       description: description || `Transfer from user ${senderId}`,
-      status: 'success'
+      status: 'success',
+      referenceId: receiverReferenceId
     }, client);
 
     // 9. ثبت در دفتر کل - فرستنده
@@ -472,7 +620,8 @@ async function transferFunds(senderId, receiverId, amount, currencyId = 'IRT', d
       frozenBefore: senderFrozenBefore,
       frozenAfter: senderFrozenAfter,
       operationType: 'transfer_out',
-      description: description || `Transfer to user ${receiverId}`
+      description: description || `Transfer to user ${receiverId}`,
+      referenceId: senderReferenceId
     }, client);
 
     // 10. ثبت در دفتر کل - گیرنده
@@ -489,20 +638,9 @@ async function transferFunds(senderId, receiverId, amount, currencyId = 'IRT', d
       frozenBefore: receiverFrozenBefore,
       frozenAfter: receiverFrozenAfter,
       operationType: 'transfer_in',
-      description: description || `Transfer from user ${senderId}`
+      description: description || `Transfer from user ${senderId}`,
+      referenceId: receiverReferenceId
     }, client);
-
-    // انتشار رویدادها
-    publishBalanceChangedEvent(
-      senderWallet.id, senderId, amount, 'DEBIT', currencyId,
-      senderAvailableAfter, senderFrozenAfter, debitTx.id,
-      description || `Transfer to user ${receiverId}`
-    );
-    publishBalanceChangedEvent(
-      receiverWallet.id, receiverId, amount, 'CREDIT', currencyId,
-      receiverAvailableAfter, receiverFrozenAfter, creditTx.id,
-      description || `Transfer from user ${senderId}`
-    );
 
     return {
       success: true,
@@ -525,9 +663,27 @@ async function transferFunds(senderId, receiverId, amount, currencyId = 'IRT', d
       },
       amount,
       currencyId,
-      description: description || 'Internal transfer'
+      description: description || 'Internal transfer',
+      referenceId,
+      events: [
+        { walletId: senderWallet.id, userId: senderId, amount, type: 'DEBIT', availableBalance: senderAvailableAfter, frozenBalance: senderFrozenAfter, transactionId: debitTx.id, description: description || `Transfer to user ${receiverId}` },
+        { walletId: receiverWallet.id, userId: receiverId, amount, type: 'CREDIT', availableBalance: receiverAvailableAfter, frozenBalance: receiverFrozenAfter, transactionId: creditTx.id, description: description || `Transfer from user ${senderId}` },
+      ]
     };
   });
+
+  for (const event of result.events) {
+    try {
+      publishBalanceChangedEvent(
+        event.walletId, event.userId, event.amount, event.type, currencyId,
+        event.availableBalance, event.frozenBalance, event.transactionId, event.description
+      );
+    } catch (error) {
+      console.error('[WalletService] Failed to publish WalletBalanceChanged after transfer commit:', error && error.message);
+    }
+  }
+  const { events, ...publicResult } = result;
+  return publicResult;
 }
 
 /**
@@ -543,9 +699,9 @@ async function freezeFunds(userId, amount, currencyId = 'IRT', description = '')
     throw new Error('User ID is required');
   }
 
-  return await pg.transaction(async (client) => {
+  const result = await pg.transaction(async (client) => {
     // 1. دریافت کیف پول
-    const wallet = await Wallet.findByUserAndCurrency(userId, currencyId);
+    const wallet = await Wallet.findByUserAndCurrency(userId, currencyId, client);
     if (!wallet) {
       throw new Error(`No wallet found for user ${userId} in currency ${currencyId}`);
     }
@@ -604,11 +760,6 @@ async function freezeFunds(userId, amount, currencyId = 'IRT', description = '')
       description: description || 'Funds frozen'
     }, client);
 
-    publishBalanceChangedEvent(
-      wallet.id, userId, amount, 'DEBIT', currencyId,
-      availableAfter, frozenAfter, tx.id, description || 'Funds frozen'
-    );
-
     return {
       success: true,
       message: 'Funds frozen successfully',
@@ -620,9 +771,26 @@ async function freezeFunds(userId, amount, currencyId = 'IRT', description = '')
       availableBalance: availableAfter,
       frozenBalance: frozenAfter,
       transactionId: tx.id,
-      description: description || 'Funds frozen'
+      description: description || 'Funds frozen',
+      event: {
+        walletId: wallet.id, userId, amount, currencyId,
+        availableBalance: availableAfter, frozenBalance: frozenAfter,
+        transactionId: tx.id, description: description || 'Funds frozen',
+      }
     };
   });
+
+  try {
+    const event = result.event;
+    publishBalanceChangedEvent(
+      event.walletId, event.userId, event.amount, 'DEBIT', event.currencyId,
+      event.availableBalance, event.frozenBalance, event.transactionId, event.description
+    );
+  } catch (error) {
+    console.error('[WalletService] Failed to publish WalletBalanceChanged after freeze commit:', error && error.message);
+  }
+  const { event, ...publicResult } = result;
+  return publicResult;
 }
 
 /**
@@ -645,10 +813,17 @@ async function releaseHold({ userId, amount, referenceType = 'hold', referenceId
     throw new Error('User ID is required');
   }
 
-  return await pg.transaction(async (client) => {
+  const result = await pg.transaction(async (client) => {
     // 1. بررسی Idempotency
     if (referenceId) {
-      const existingTx = await Transaction.findByReferenceId(referenceId);
+      // Serialize requests that reuse an external reference before checking
+      // for an existing transaction. Otherwise concurrent retries can both
+      // pass the lookup and mutate the same wallet more than once.
+      await client.query(
+        'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',
+        [`wallet-reference:${String(referenceId)}`]
+      );
+      const existingTx = await Transaction.findByReferenceId(referenceId, client);
       if (existingTx) {
         throw new Error(`Duplicate transaction: referenceId '${referenceId}' already exists`);
       }
@@ -717,12 +892,6 @@ async function releaseHold({ userId, amount, referenceType = 'hold', referenceId
       referenceId
     }, client);
 
-    // انتشار رویداد
-    publishBalanceChangedEvent(
-      wallet.id, userId, amount, 'CREDIT', currencyId,
-      availableAfter, frozenAfter, tx.id, reason || 'Hold released'
-    );
-
     return {
       success: true,
       message: 'Hold released successfully',
@@ -735,9 +904,26 @@ async function releaseHold({ userId, amount, referenceType = 'hold', referenceId
       availableBalance: availableAfter,
       frozenBalance: frozenAfter,
       transactionId: tx.id,
-      referenceId
+      referenceId,
+      event: {
+        walletId: wallet.id, userId, amount, currencyId,
+        availableBalance: availableAfter, frozenBalance: frozenAfter,
+        transactionId: tx.id, description: reason || 'Hold released',
+      }
     };
   });
+
+  try {
+    const event = result.event;
+    publishBalanceChangedEvent(
+      event.walletId, event.userId, event.amount, 'CREDIT', event.currencyId,
+      event.availableBalance, event.frozenBalance, event.transactionId, event.description
+    );
+  } catch (error) {
+    console.error('[WalletService] Failed to publish WalletBalanceChanged after hold release commit:', error && error.message);
+  }
+  const { event, ...publicResult } = result;
+  return publicResult;
 }
 /**
  * آزادسازی Escrow (legacy, مبتنی بر کیف پول)
@@ -755,7 +941,7 @@ async function releaseEscrow(escrowWalletId, recipientId, currencyId = 'IRT', de
 
   return await pg.transaction(async (client) => {
     // 1. دریافت کیف پول Escrow
-    const escrowWallet = await Wallet.findById(escrowWalletId);
+    const escrowWallet = await Wallet.findById(escrowWalletId, client);
     if (!escrowWallet) {
       throw new Error(`Escrow wallet not found: ${escrowWalletId}`);
     }
@@ -764,18 +950,26 @@ async function releaseEscrow(escrowWalletId, recipientId, currencyId = 'IRT', de
 
     // 2. محاسبه کمیسیون سمت سرور (هرگز از بدی درخواست)
     const commissionRates = (config.trip && config.trip.commissionRates) || {};
-    const rate = commissionRates[serviceType] || commissionRates.urban_taxi || 10;
+    const configuredRate = serviceType && commissionRates[serviceType] != null
+      ? Number(commissionRates[serviceType])
+      : Number(commissionRates.urban_taxi);
+    const rate = Number.isFinite(configuredRate) ? configuredRate : 10;
+    if (!Number.isFinite(escrowFrozen) || escrowFrozen <= 0) {
+      throw new Error('Escrow wallet has no positive frozen balance to release');
+    }
+    if (!Number.isFinite(rate) || rate < 0 || rate >= 100) {
+      throw new Error('Escrow commission rate must be a finite percentage from 0 up to, but not including, 100');
+    }
     const platformCommission = (escrowFrozen * rate) / 100;
     const netAmount = escrowFrozen - platformCommission;
 
     // 3. دریافت یا ایجاد کیف پول گیرنده
     const recipientWallet = await getOrCreateWallet(client, recipientId, currencyId);
 
-    // 4. دریافت کیف پول پلتفرم
-    const platformWallet = await Wallet.findByUserAndCurrency(
-      (await client.query("SELECT id FROM users WHERE role = 'super_admin' LIMIT 1")).rows[0]?.id,
-      currencyId
-    );
+    // 4. دریافت کیف پول سیستمی پلتفرم فقط زمانی که کمیسیون باید ثبت شود.
+    const platformWallet = platformCommission > 0
+      ? await getPlatformWallet(client, currencyId)
+      : null;
 
     // 5. ذخیره وضعیت قبل برای ledger
     const escrowBalanceBefore = parseFloat(escrowWallet.balance);
@@ -792,7 +986,9 @@ async function releaseEscrow(escrowWalletId, recipientId, currencyId = 'IRT', de
     const escrowFrozenAfter = parseFloat(updatedEscrow.frozen_balance);
 
     // 7. واریز خالص به گیرنده
+    const recipientBalanceBefore = parseFloat(recipientWallet.balance);
     const recipientAvailableBefore = parseFloat(recipientWallet.available_balance);
+    const recipientFrozenBefore = parseFloat(recipientWallet.frozen_balance);
     const updatedRecipient = await Wallet.creditAvailableBalance(recipientWallet.id, netAmount, client);
     if (!updatedRecipient) {
       throw new Error('Failed to credit recipient');
@@ -801,9 +997,46 @@ async function releaseEscrow(escrowWalletId, recipientId, currencyId = 'IRT', de
     const recipientBalanceAfter = parseFloat(updatedRecipient.balance);
     const recipientAvailableAfter = parseFloat(updatedRecipient.available_balance);
 
-    // 8. واریز کارمزد به پلتفرم
-    if (platformWallet && platformCommission > 0) {
-      await Wallet.creditAvailableBalance(platformWallet.id, platformCommission, client);
+    // 8. ثبت کارمزد پلتفرم؛ اگر کیف پول مقصد موجود نباشد، کل تسویه باید rollback شود.
+    let platformTx = null;
+    if (platformCommission > 0) {
+      if (!platformWallet) {
+        throw new Error('Platform wallet not found; cannot safely settle escrow commission');
+      }
+      const platformBalanceBefore = parseFloat(platformWallet.balance);
+      const platformAvailableBefore = parseFloat(platformWallet.available_balance);
+      const platformFrozenBefore = parseFloat(platformWallet.frozen_balance);
+      const updatedPlatform = await Wallet.creditAvailableBalance(platformWallet.id, platformCommission, client);
+      if (!updatedPlatform) throw new Error('Failed to credit platform escrow commission');
+      const platformBalanceAfter = parseFloat(updatedPlatform.balance);
+      const platformAvailableAfter = parseFloat(updatedPlatform.available_balance);
+      const platformFrozenAfter = parseFloat(updatedPlatform.frozen_balance);
+
+      platformTx = await Transaction.create({
+        walletId: platformWallet.id,
+        userId: platformWallet.user_id,
+        amount: platformCommission,
+        currencyId,
+        type: 'CREDIT',
+        description: description || 'Escrow release - platform commission',
+        status: 'success'
+      }, client);
+
+      await Transaction.createLedgerEntry({
+        walletId: platformWallet.id,
+        transactionId: platformTx.id,
+        creditAmount: platformCommission,
+        debitAmount: 0,
+        currencyId,
+        balanceBefore: platformBalanceBefore,
+        balanceAfter: platformBalanceAfter,
+        availableBefore: platformAvailableBefore,
+        availableAfter: platformAvailableAfter,
+        frozenBefore: platformFrozenBefore,
+        frozenAfter: platformFrozenAfter,
+        operationType: 'escrow_commission',
+        description: description || 'Escrow platform commission'
+      }, client);
     }
 
     // 9. ثبت تراکنش‌ها
@@ -850,12 +1083,12 @@ async function releaseEscrow(escrowWalletId, recipientId, currencyId = 'IRT', de
       creditAmount: netAmount,
       debitAmount: 0,
       currencyId,
-      balanceBefore: recipientAvailableBefore,
+      balanceBefore: recipientBalanceBefore,
       balanceAfter: recipientBalanceAfter,
       availableBefore: recipientAvailableBefore,
       availableAfter: recipientAvailableAfter,
-      frozenBefore: 0,
-      frozenAfter: 0,
+      frozenBefore: recipientFrozenBefore,
+      frozenAfter: recipientFrozenBefore,
       operationType: 'escrow_release',
       description: description || 'Escrow payment received'
     }, client);
@@ -873,7 +1106,8 @@ async function releaseEscrow(escrowWalletId, recipientId, currencyId = 'IRT', de
       },
       transactionIds: {
         escrow: escrowTx.id,
-        recipient: recipientTx.id
+        recipient: recipientTx.id,
+        platformCommission: platformTx?.id || null
       }
     };
   });
@@ -892,17 +1126,58 @@ async function refundFunds(originalTransactionId, reason = '') {
     throw new Error('Original transaction ID is required');
   }
 
-  return await pg.transaction(async (client) => {
-    const originalTx = await Transaction.findById(originalTransactionId);
+  const referenceId = `REFUND-${originalTransactionId}`;
+  const result = await pg.transaction(async (client) => {
+    // Lock the original transaction so concurrent refund requests serialize.
+    const originalResult = await client.query(
+      `SELECT
+         t.id, t.wallet_id, t.trip_id, t.user_id, t.amount, t.currency_id,
+         t.type, t.description, t.status, t.reference_id, t.created_at,
+         EXISTS (
+           SELECT 1
+           FROM wallet_ledger wl
+           WHERE wl.transaction_id = t.id
+             AND wl.operation_type IN ('transfer_out', 'trip_payment', 'escrow_release')
+         ) AS is_multi_party_debit
+       FROM transactions t
+       WHERE t.id = $1
+       FOR UPDATE OF t`,
+      [originalTransactionId]
+    );
+    const originalTx = originalResult.rows[0];
     if (!originalTx) throw new Error(`Original transaction not found: ${originalTransactionId}`);
-    if (originalTx.status === 'failed') throw new Error('Cannot refund a failed transaction');
+    if (originalTx.type !== 'DEBIT' || originalTx.status !== 'success') {
+      throw new Error('Only successful debit transactions can be refunded');
+    }
 
-    const wallet = await Wallet.findById(originalTx.wallet_id);
+    // A generic one-wallet credit is not a valid reversal for a multi-party
+    // operation: it would leave the receiver/platform credited and create money.
+    // Those flows must use their own coordinated reversal lifecycle.
+    const originalReferenceId = String(originalTx.reference_id || '');
+    const multiPartyReference =
+      originalReferenceId.startsWith('trip-payment:') ||
+      originalReferenceId.startsWith('escrow-release:') ||
+      originalReferenceId.startsWith('wallet-transfer:') ||
+      originalReferenceId.endsWith(':sender') ||
+      originalReferenceId.endsWith(':passenger');
+    if (originalTx.is_multi_party_debit === true || originalTx.is_multi_party_debit === 't' || multiPartyReference) {
+      throw new Error('MULTI_PARTY_REFUND_REQUIRES_REVERSAL: this debit belongs to a multi-party settlement; use its workflow-specific reversal');
+    }
+
+    await client.query(
+      'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',
+      [`wallet-reference:${String(referenceId)}`]
+    );
+    const existingRefund = await Transaction.findByReferenceId(referenceId, client);
+    if (existingRefund) {
+      throw new Error(`Duplicate refund: referenceId '${referenceId}' already exists`);
+    }
+
+    const wallet = await Wallet.findById(originalTx.wallet_id, client);
     if (!wallet) throw new Error(`Wallet not found for transaction: ${originalTransactionId}`);
 
     const amount = parseFloat(originalTx.amount);
     const currencyId = originalTx.currency_id;
-
     const balanceBefore = parseFloat(wallet.balance);
     const availableBefore = parseFloat(wallet.available_balance);
     const frozenBefore = parseFloat(wallet.frozen_balance);
@@ -918,24 +1193,41 @@ async function refundFunds(originalTransactionId, reason = '') {
       walletId: wallet.id, userId: originalTx.user_id, tripId: originalTx.trip_id,
       amount, currencyId, type: 'CREDIT',
       description: `Refund: ${reason || 'Customer refund'}`,
-      status: 'success', referenceId: `REFUND-${originalTransactionId}`
+      status: 'success', referenceId
     }, client);
 
     await Transaction.createLedgerEntry({
       walletId: wallet.id, transactionId: refundTx.id, creditAmount: amount, debitAmount: 0,
       currencyId, balanceBefore, balanceAfter, availableBefore, availableAfter, frozenBefore, frozenAfter,
       operationType: 'refund', description: reason || 'Customer refund',
-      referenceId: `REFUND-${originalTransactionId}`
+      referenceId
     }, client);
 
-    publishBalanceChangedEvent(wallet.id, originalTx.user_id, amount, 'CREDIT', currencyId,
-      availableAfter, frozenAfter, refundTx.id, reason || 'Refund');
-
-    return { success: true, message: 'Refund processed successfully',
+    return {
+      success: true, message: 'Refund processed successfully',
       walletId: wallet.id, userId: originalTx.user_id, amount, currencyId,
       availableBalance: availableAfter, originalTransactionId, refundTransactionId: refundTx.id,
-      reason: reason || 'Customer refund' };
+      reason: reason || 'Customer refund',
+      event: {
+        walletId: wallet.id, userId: originalTx.user_id, amount, currencyId,
+        availableBalance: availableAfter, frozenBalance: frozenAfter,
+        transactionId: refundTx.id, description: reason || 'Refund',
+      },
+    };
   });
+
+  // Publish after commit so subscribers never observe a rolled-back refund.
+  try {
+    const event = result.event;
+    publishBalanceChangedEvent(
+      event.walletId, event.userId, event.amount, 'CREDIT', event.currencyId,
+      event.availableBalance, event.frozenBalance, event.transactionId, event.description
+    );
+  } catch (error) {
+    console.error('[WalletService] Failed to publish WalletBalanceChanged after refund commit:', error && error.message);
+  }
+  const { event, ...publicResult } = result;
+  return publicResult;
 }
 
 // ============================================================================
@@ -955,40 +1247,93 @@ async function refundFunds(originalTransactionId, reason = '') {
  * @param {string} params.payeeId - شناسه دریافت‌کننده
  * @param {number} params.amount - مبلغ
  * @param {string} params.currencyId - کد ارز
- * @param {number} params.platformCommission - کارمزد پلتفرم
+ * @param {string} params.serviceType - نوع سرویس برای تعیین کمیسیون از تنظیمات سمت سرور
  * @param {string} params.tripId - شناسه سفر (اختیاری)
  * @param {string} params.description - توضیحات
  * @returns {Object} escrow created
  */
-async function createEscrow({ payerId, payeeId, amount, currencyId = 'IRT', platformCommission = 0, tripId = null, description = '' }) {
+async function createEscrow({
+  payerId, payeeId, amount, currencyId = 'IRT', tripId = null,
+  description = '', serviceType = 'urban_taxi',
+} = {}) {
   validateAmount(amount);
   validateCurrency(currencyId);
   if (!payerId) throw new Error('Payer ID is required');
 
-  return await pg.transaction(async (client) => {
-    const netAmount = amount - platformCommission;
-    if (netAmount <= 0) throw new Error('Net amount after commission must be positive');
+  // Commission is resolved only from trusted server configuration. Any
+  // caller-supplied platformCommission field is intentionally ignored.
+  const commissionRates = (config.trip && config.trip.commissionRates) || {};
+  const configuredRate = serviceType && commissionRates[serviceType] != null
+    ? Number(commissionRates[serviceType])
+    : Number(commissionRates.general ?? commissionRates.urban_taxi);
+  const rate = Number.isFinite(configuredRate) ? configuredRate : 10;
+  if (!Number.isFinite(rate) || rate < 0 || rate >= 100) {
+    throw new Error('Escrow commission rate must be a finite percentage greater than or equal to 0 and less than 100');
+  }
+  const commission = Number((amount * rate / 100).toFixed(8));
+  const netAmount = Number((amount - commission).toFixed(8));
+  const freezeReferenceId = tripId ? `escrow-create:${tripId}:freeze` : null;
 
-    // 1. Freeze payer funds
-    const freezeResult = await freezeFunds(payerId, amount, currencyId, `Escrow: ${description || 'Trip payment'}`);
-
-    // 2. پیدا کردن کیف پول payer
-    const payerWallet = await Wallet.findByUserAndCurrency(payerId, currencyId);
+  const result = await pg.transaction(async (client) => {
+    // Freeze the payer's funds and create the escrow record in the SAME
+    // PostgreSQL transaction. Do not call freezeFunds(), which opens a nested
+    // transaction and could commit the freeze without the escrow record.
+    const payerWallet = await Wallet.findByUserAndCurrency(payerId, currencyId, client);
     if (!payerWallet) throw new Error(`Payer wallet not found: ${payerId}`);
+    if (payerWallet.status !== 'active') {
+      throw new Error(`Wallet is ${payerWallet.status}. Cannot freeze funds.`);
+    }
 
-    // 3. پیدا کردن کیف پول پلتفرم (برای commission)
-    let platformWallet = null;
-    try {
-      const adminResult = await client.query("SELECT id FROM users WHERE role = 'super_admin' LIMIT 1");
-      if (adminResult.rows[0]) {
-        platformWallet = await Wallet.findByUserAndCurrency(adminResult.rows[0].id, currencyId);
-      }
-    } catch (e) { /* silent, platform wallet is optional */ }
+    const balanceBefore = parseFloat(payerWallet.balance);
+    const availableBefore = parseFloat(payerWallet.available_balance);
+    const frozenBefore = parseFloat(payerWallet.frozen_balance);
+    if (availableBefore < amount) {
+      throw new Error(`Insufficient available balance to freeze. Required: ${amount} ${currencyId}, Available: ${availableBefore} ${currencyId}`);
+    }
 
-    // 4. ایجاد رکورد Escrow
+    const updatedWallet = await Wallet.freezeAvailable(payerWallet.id, amount, client);
+    if (!updatedWallet) throw new Error('Failed to freeze escrow funds. Possible race condition.');
+
+    const balanceAfter = parseFloat(updatedWallet.balance);
+    const availableAfter = parseFloat(updatedWallet.available_balance);
+    const frozenAfter = parseFloat(updatedWallet.frozen_balance);
+
+    const freezeTx = await Transaction.create({
+      walletId: payerWallet.id,
+      userId: payerId,
+      tripId,
+      amount,
+      currencyId,
+      type: 'DEBIT',
+      description: `Escrow: ${description || 'Trip payment'}`,
+      status: 'pending',
+      referenceId: freezeReferenceId,
+    }, client);
+
+    await Transaction.createLedgerEntry({
+      walletId: payerWallet.id,
+      transactionId: freezeTx.id,
+      creditAmount: 0,
+      debitAmount: 0,
+      currencyId,
+      balanceBefore,
+      balanceAfter,
+      availableBefore,
+      availableAfter,
+      frozenBefore,
+      frozenAfter,
+      operationType: 'escrow_freeze',
+      description: `Escrow: ${description || 'Trip payment'}`,
+      referenceId: freezeReferenceId,
+    }, client);
+
+    const platformWallet = commission > 0
+      ? await getPlatformWallet(client, currencyId)
+      : null;
+
     const escrow = await Escrow.create({
       tripId, payerId, payeeId: payeeId || null,
-      amount, currencyId, platformCommission, netAmount,
+      amount, currencyId, platformCommission: commission, netAmount,
       sourceWalletId: payerWallet.id,
       destinationWalletId: null,
       platformWalletId: platformWallet?.id || null,
@@ -1002,11 +1347,33 @@ async function createEscrow({ payerId, payeeId, amount, currencyId = 'IRT', plat
       status: escrow.status,
       amount,
       currencyId,
-      platformCommission,
+      platformCommission: commission,
       netAmount,
-      transactionId: freezeResult.transactionId
+      transactionId: freezeTx.id,
+      event: {
+        walletId: payerWallet.id,
+        userId: payerId,
+        amount,
+        currencyId,
+        availableBalance: availableAfter,
+        frozenBalance: frozenAfter,
+        transactionId: freezeTx.id,
+        description: `Escrow: ${description || 'Trip payment'}`,
+      },
     };
   });
+
+  try {
+    const event = result.event;
+    publishBalanceChangedEvent(
+      event.walletId, event.userId, event.amount, 'DEBIT', event.currencyId,
+      event.availableBalance, event.frozenBalance, event.transactionId, event.description
+    );
+  } catch (error) {
+    console.error('[WalletService] Failed to publish WalletBalanceChanged after escrow creation commit:', error && error.message);
+  }
+  const { event, ...publicResult } = result;
+  return publicResult;
 }
 
 /**
@@ -1020,95 +1387,214 @@ async function createEscrow({ payerId, payeeId, amount, currencyId = 'IRT', plat
 async function releaseEscrowFull(escrowId) {
   if (!escrowId) throw new Error('Escrow ID is required');
 
-  return await pg.transaction(async (client) => {
-    const escrow = await Escrow.findById(escrowId);
+  const result = await pg.transaction(async (client) => {
+    const escrow = await Escrow.findById(escrowId, client, true);
     if (!escrow) throw new Error(`Escrow not found: ${escrowId}`);
     if (escrow.status !== 'active') throw new Error(`Escrow is ${escrow.status}, not 'active'`);
     if (!escrow.payee_id) throw new Error('Escrow has no payee assigned. Use assignPayee first.');
 
-    const amount = parseFloat(escrow.amount);
-    const platformCommission = parseFloat(escrow.platform_commission);
-    const netAmount = parseFloat(escrow.net_amount);
+    const amount = Number(escrow.amount);
+    const platformCommission = Number(escrow.platform_commission);
+    const netAmount = Number(escrow.net_amount);
     const currencyId = escrow.currency_id;
-
-    // 1. ذخیره وضعیت قبل escrow wallet
-    const sourceWallet = await Wallet.findById(escrow.source_wallet_id);
-    if (!sourceWallet) throw new Error('Source wallet not found');
-
-    const srcBalanceBefore = parseFloat(sourceWallet.balance);
-    const srcAvailableBefore = parseFloat(sourceWallet.available_balance);
-    const srcFrozenBefore = parseFloat(sourceWallet.frozen_balance);
-
-    // 2. کسر از frozen فرستنده
-    const updatedSrc = await Wallet.deductFrozen(sourceWallet.id, amount, client);
-    if (!updatedSrc) throw new Error('Failed to deduct frozen amount from payer wallet');
-
-    const srcBalanceAfter = parseFloat(updatedSrc.balance);
-    const srcFrozenAfter = parseFloat(updatedSrc.frozen_balance);
-
-    // 3. واریز خالص به گیرنده
-    const payeeWallet = await getOrCreateWallet(client, escrow.payee_id, currencyId);
-    const payeeAvailableBefore = parseFloat(payeeWallet.available_balance);
-    const updatedPayee = await Wallet.creditAvailableBalance(payeeWallet.id, netAmount, client);
-    if (!updatedPayee) throw new Error('Failed to credit payee wallet');
-    const payeeAvailableAfter = parseFloat(updatedPayee.available_balance);
-
-    // 4. واریز کارمزد به پلتفرم
-    if (escrow.platform_wallet_id && platformCommission > 0) {
-      await Wallet.creditAvailableBalance(escrow.platform_wallet_id, platformCommission, client);
+    if (!Number.isFinite(amount) || amount <= 0 ||
+        !Number.isFinite(platformCommission) || platformCommission < 0 ||
+        !Number.isFinite(netAmount) || netAmount < 0 ||
+        Math.abs(amount - platformCommission - netAmount) > 0.00000001) {
+      throw new Error('Escrow amounts are invalid or do not reconcile');
     }
 
-    // 5. ثبت تراکنش‌ها
+    const sourceWallet = await Wallet.findById(escrow.source_wallet_id, client);
+    if (!sourceWallet) throw new Error('Source wallet not found');
+
+    const srcBalanceBefore = Number(sourceWallet.balance);
+    const srcAvailableBefore = Number(sourceWallet.available_balance);
+    const srcFrozenBefore = Number(sourceWallet.frozen_balance);
+    const updatedSrc = await Wallet.deductFrozen(sourceWallet.id, amount, client);
+    if (!updatedSrc) throw new Error('Failed to deduct frozen amount from payer wallet');
+    const srcBalanceAfter = Number(updatedSrc.balance);
+    const srcAvailableAfter = Number(updatedSrc.available_balance);
+    const srcFrozenAfter = Number(updatedSrc.frozen_balance);
+
+    const payeeWallet = await getOrCreateWallet(client, escrow.payee_id, currencyId);
+    const payeeBalanceBefore = Number(payeeWallet.balance);
+    const payeeAvailableBefore = Number(payeeWallet.available_balance);
+    const payeeFrozenBefore = Number(payeeWallet.frozen_balance);
+    const updatedPayee = await Wallet.creditAvailableBalance(payeeWallet.id, netAmount, client);
+    if (!updatedPayee) throw new Error('Failed to credit payee wallet');
+    const payeeBalanceAfter = Number(updatedPayee.balance);
+    const payeeAvailableAfter = Number(updatedPayee.available_balance);
+    const payeeFrozenAfter = Number(updatedPayee.frozen_balance);
+
+    let platformTx = null;
+    let platformBalanceEvent = null;
+    if (platformCommission > 0) {
+      if (!escrow.platform_wallet_id) {
+        throw new Error('Platform wallet is not configured on escrow; refusing to lose commission');
+      }
+      const platformWallet = await Wallet.findById(escrow.platform_wallet_id, client);
+      if (!platformWallet || platformWallet.wallet_type !== 'platform' || platformWallet.status !== 'active') {
+        throw new Error('Configured escrow platform wallet is missing, inactive, or not a platform wallet');
+      }
+      const platformBalanceBefore = Number(platformWallet.balance);
+      const platformAvailableBefore = Number(platformWallet.available_balance);
+      const platformFrozenBefore = Number(platformWallet.frozen_balance);
+      const updatedPlatform = await Wallet.creditAvailableBalance(platformWallet.id, platformCommission, client);
+      if (!updatedPlatform) throw new Error('Failed to credit platform escrow commission');
+      const platformBalanceAfter = Number(updatedPlatform.balance);
+      const platformAvailableAfter = Number(updatedPlatform.available_balance);
+      const platformFrozenAfter = Number(updatedPlatform.frozen_balance);
+      const platformReferenceId = `escrow-release:${escrow.id}:platform`;
+
+      platformTx = await Transaction.create({
+        walletId: platformWallet.id,
+        userId: null,
+        tripId: escrow.trip_id,
+        amount: platformCommission,
+        currencyId,
+        type: 'CREDIT',
+        description: `Escrow commission for ${escrow.id}`,
+        status: 'success',
+        referenceId: platformReferenceId,
+      }, client);
+      await Transaction.createLedgerEntry({
+        walletId: platformWallet.id,
+        transactionId: platformTx.id,
+        creditAmount: platformCommission,
+        debitAmount: 0,
+        currencyId,
+        balanceBefore: platformBalanceBefore,
+        balanceAfter: platformBalanceAfter,
+        availableBefore: platformAvailableBefore,
+        availableAfter: platformAvailableAfter,
+        frozenBefore: platformFrozenBefore,
+        frozenAfter: platformFrozenAfter,
+        operationType: 'escrow_commission',
+        description: `Escrow commission for ${escrow.id}`,
+        referenceId: platformReferenceId,
+      }, client);
+      platformBalanceEvent = {
+        walletId: platformWallet.id, userId: null, amount: platformCommission, type: 'CREDIT',
+        availableBalance: platformAvailableAfter, frozenBalance: platformFrozenAfter,
+        transactionId: platformTx.id, description: `Escrow commission for ${escrow.id}`,
+      };
+    }
+
+    const payerReferenceId = `escrow-release:${escrow.id}:payer`;
+    const payeeReferenceId = `escrow-release:${escrow.id}:payee`;
     const debitTx = await Transaction.create({
-      walletId: sourceWallet.id, userId: escrow.payer_id,
-      amount, currencyId, type: 'DEBIT',
-      description: `Escrow release to user ${escrow.payee_id}`, status: 'success'
+      walletId: sourceWallet.id,
+      userId: escrow.payer_id,
+      tripId: escrow.trip_id,
+      amount,
+      currencyId,
+      type: 'DEBIT',
+      description: `Escrow released to user ${escrow.payee_id}`,
+      status: 'success',
+      referenceId: payerReferenceId,
     }, client);
-
     const creditTx = await Transaction.create({
-      walletId: payeeWallet.id, userId: escrow.payee_id,
-      amount: netAmount, currencyId, type: 'CREDIT',
-      description: `Escrow payment from user ${escrow.payer_id}`, status: 'success'
-    }, client);
-
-    // 6. ثبت در دفتر کل
-    await Transaction.createLedgerEntry({
-      walletId: sourceWallet.id, transactionId: debitTx.id,
-      creditAmount: 0, debitAmount: amount, currencyId,
-      balanceBefore: srcBalanceBefore, balanceAfter: srcBalanceAfter,
-      availableBefore: srcAvailableBefore, availableAfter: srcAvailableBefore,
-      frozenBefore: srcFrozenBefore, frozenAfter: srcFrozenAfter,
-      operationType: 'escrow_release',
-      description: `Escrow released - debited from payer ${escrow.payer_id}`
+      walletId: payeeWallet.id,
+      userId: escrow.payee_id,
+      tripId: escrow.trip_id,
+      amount: netAmount,
+      currencyId,
+      type: 'CREDIT',
+      description: `Escrow payment from user ${escrow.payer_id}`,
+      status: 'success',
+      referenceId: payeeReferenceId,
     }, client);
 
     await Transaction.createLedgerEntry({
-      walletId: payeeWallet.id, transactionId: creditTx.id,
-      creditAmount: netAmount, debitAmount: 0, currencyId,
-      balanceBefore: payeeAvailableBefore, balanceAfter: payeeAvailableAfter,
-      availableBefore: payeeAvailableBefore, availableAfter: payeeAvailableAfter,
-      frozenBefore: 0, frozenAfter: 0,
+      walletId: sourceWallet.id,
+      transactionId: debitTx.id,
+      creditAmount: 0,
+      debitAmount: amount,
+      currencyId,
+      balanceBefore: srcBalanceBefore,
+      balanceAfter: srcBalanceAfter,
+      availableBefore: srcAvailableBefore,
+      availableAfter: srcAvailableAfter,
+      frozenBefore: srcFrozenBefore,
+      frozenAfter: srcFrozenAfter,
       operationType: 'escrow_release',
-      description: `Escrow released - credited to payee ${escrow.payee_id}`
+      description: `Escrow released - payer ${escrow.payer_id}`,
+      referenceId: payerReferenceId,
+    }, client);
+    await Transaction.createLedgerEntry({
+      walletId: payeeWallet.id,
+      transactionId: creditTx.id,
+      creditAmount: netAmount,
+      debitAmount: 0,
+      currencyId,
+      balanceBefore: payeeBalanceBefore,
+      balanceAfter: payeeBalanceAfter,
+      availableBefore: payeeAvailableBefore,
+      availableAfter: payeeAvailableAfter,
+      frozenBefore: payeeFrozenBefore,
+      frozenAfter: payeeFrozenAfter,
+      operationType: 'escrow_release',
+      description: `Escrow released - payee ${escrow.payee_id}`,
+      referenceId: payeeReferenceId,
     }, client);
 
-    // 7. بروزرسانی Escrow
     const updatedEscrow = await Escrow.updateStatus(escrow.id, 'released', {
-      destination_wallet_id: payeeWallet.id
+      destination_wallet_id: payeeWallet.id,
     }, client);
+    if (!updatedEscrow) throw new Error('Failed to mark escrow as released');
 
-    // 8. انتشار رویداد
-    eventBus.publish('EscrowReleased', {
-      escrowId: escrow.id, payerId: escrow.payer_id, payeeId: escrow.payee_id,
-      amount, netAmount, platformCommission, currencyId,
-      timestamp: new Date().toISOString()
-    });
+    const balanceEvents = [
+      {
+        walletId: sourceWallet.id, userId: escrow.payer_id, amount, type: 'DEBIT',
+        availableBalance: srcAvailableAfter, frozenBalance: srcFrozenAfter,
+        transactionId: debitTx.id, description: `Escrow released - payer ${escrow.payer_id}`,
+      },
+      {
+        walletId: payeeWallet.id, userId: escrow.payee_id, amount: netAmount, type: 'CREDIT',
+        availableBalance: payeeAvailableAfter, frozenBalance: payeeFrozenAfter,
+        transactionId: creditTx.id, description: `Escrow released - payee ${escrow.payee_id}`,
+      },
+    ];
+    if (platformBalanceEvent) balanceEvents.push(platformBalanceEvent);
 
-    return { success: true, message: 'Escrow released successfully',
-      escrowId: escrow.id, status: 'released',
-      payee: { walletId: payeeWallet.id, amount: netAmount, balance: payeeAvailableAfter },
-      platformCommission };
+    return {
+      success: true,
+      message: 'Escrow released successfully',
+      escrowId: escrow.id,
+      status: 'released',
+      payee: { walletId: payeeWallet.id, amount: netAmount, balance: payeeBalanceAfter },
+      platformCommission,
+      transactionIds: {
+        escrow: debitTx.id,
+        recipient: creditTx.id,
+        platformCommission: platformTx ? platformTx.id : null,
+      },
+      balanceEvents,
+      event: {
+        escrowId: escrow.id, payerId: escrow.payer_id, payeeId: escrow.payee_id,
+        amount, netAmount, platformCommission, currencyId,
+      },
+    };
   });
+
+  // Publish only after the database transaction has committed.
+  for (const event of result.balanceEvents) {
+    try {
+      publishBalanceChangedEvent(
+        event.walletId, event.userId, event.amount, event.type, result.event.currencyId,
+        event.availableBalance, event.frozenBalance, event.transactionId, event.description
+      );
+    } catch (error) {
+      console.error('[WalletService] Failed to publish WalletBalanceChanged after escrow release:', error && error.message);
+    }
+  }
+  try {
+    eventBus.publish('EscrowReleased', { ...result.event, timestamp: new Date().toISOString() });
+  } catch (error) {
+    console.error('[WalletService] Failed to publish EscrowReleased after commit:', error && error.message);
+  }
+  const { event, balanceEvents, ...publicResult } = result;
+  return publicResult;
 }
 
 /**
@@ -1119,17 +1605,45 @@ async function releaseEscrowFull(escrowId) {
 async function refundEscrow(escrowId, reason = '') {
   if (!escrowId) throw new Error('Escrow ID is required');
 
-  return await pg.transaction(async (client) => {
-    const escrow = await Escrow.findById(escrowId);
+  const result = await pg.transaction(async (client) => {
+    const escrow = await Escrow.findById(escrowId, client, true);
     if (!escrow) throw new Error(`Escrow not found: ${escrowId}`);
     if (escrow.status !== 'active') throw new Error(`Escrow is ${escrow.status}, not 'active'`);
 
-    const amount = parseFloat(escrow.amount);
+    const amount = Number(escrow.amount);
     const currencyId = escrow.currency_id;
+    if (!Number.isFinite(amount) || amount <= 0 || !currencyId) {
+      throw new Error('Escrow amount or currency is invalid');
+    }
 
-    // Unfreeze: frozen -> available
+    // Verify the actual source wallet before moving funds so the audit record
+    // captures real balances and cannot silently credit a mismatched payer wallet.
+    const sourceWallet = await Wallet.findById(escrow.source_wallet_id, client);
+    if (!sourceWallet) throw new Error('Escrow source wallet not found');
+    if (String(sourceWallet.user_id) !== String(escrow.payer_id) ||
+        String(sourceWallet.currency_id) !== String(currencyId)) {
+      throw new Error('Escrow source wallet owner or currency does not match escrow');
+    }
+    const balanceBefore = Number(sourceWallet.balance);
+    const availableBefore = Number(sourceWallet.available_balance);
+    const frozenBefore = Number(sourceWallet.frozen_balance);
+    if (![balanceBefore, availableBefore, frozenBefore].every(Number.isFinite) ||
+        frozenBefore < amount) {
+      throw new Error('Escrow source wallet balances are invalid or insufficient');
+    }
+
+    // Unfreeze: frozen -> available; total balance must not change.
     const updatedWallet = await Wallet.unfreezeFrozen(escrow.source_wallet_id, amount, client);
     if (!updatedWallet) throw new Error('Failed to unfreeze escrow funds');
+    const balanceAfter = Number(updatedWallet.balance);
+    const availableAfter = Number(updatedWallet.available_balance);
+    const frozenAfter = Number(updatedWallet.frozen_balance);
+    if (![balanceAfter, availableAfter, frozenAfter].every(Number.isFinite) ||
+        Math.abs(balanceAfter - balanceBefore) > 0.000001 ||
+        Math.abs((availableAfter - availableBefore) - amount) > 0.000001 ||
+        Math.abs((frozenBefore - frozenAfter) - amount) > 0.000001) {
+      throw new Error('Escrow refund wallet balance transition is inconsistent');
+    }
 
     // ثبت دفتر کل
     const tx = await Transaction.create({
@@ -1140,24 +1654,27 @@ async function refundEscrow(escrowId, reason = '') {
 
     await Transaction.createLedgerEntry({
       walletId: escrow.source_wallet_id, transactionId: tx.id,
-      creditAmount: amount, debitAmount: 0, currencyId,
-      balanceBefore: parseFloat(escrow.amount), balanceAfter: parseFloat(escrow.amount),
-      availableBefore: parseFloat(escrow.amount) - amount, availableAfter: parseFloat(escrow.amount),
-      frozenBefore: amount, frozenAfter: 0,
+      // This is a reclassification from frozen to available, not new money.
+      creditAmount: 0, debitAmount: 0, currencyId,
+      balanceBefore, balanceAfter, availableBefore, availableAfter, frozenBefore, frozenAfter,
       operationType: 'refund',
       description: reason || 'Escrow refunded'
     }, client);
 
     const updatedEscrow = await Escrow.updateStatus(escrow.id, 'refunded', {}, client);
 
-    eventBus.publish('EscrowRefunded', {
-      escrowId: escrow.id, payerId: escrow.payer_id, amount, currencyId, reason,
-      timestamp: new Date().toISOString()
-    });
-
     return { success: true, message: 'Escrow refunded successfully',
-      escrowId: escrow.id, status: 'refunded', amount };
+      escrowId: escrow.id, status: 'refunded', amount,
+      event: { escrowId: escrow.id, payerId: escrow.payer_id, amount, currencyId, reason } };
   });
+
+  try {
+    eventBus.publish('EscrowRefunded', { ...result.event, timestamp: new Date().toISOString() });
+  } catch (error) {
+    console.error('[WalletService] Failed to publish EscrowRefunded after commit:', error && error.message);
+  }
+  const { event, ...publicResult } = result;
+  return publicResult;
 }
 
 /**
@@ -1168,16 +1685,42 @@ async function refundEscrow(escrowId, reason = '') {
 async function expireEscrow(escrowId) {
   if (!escrowId) throw new Error('Escrow ID is required');
 
-  return await pg.transaction(async (client) => {
-    const escrow = await Escrow.findById(escrowId);
+  const result = await pg.transaction(async (client) => {
+    const escrow = await Escrow.findById(escrowId, client, true);
     if (!escrow) throw new Error(`Escrow not found: ${escrowId}`);
     if (escrow.status !== 'active') throw new Error(`Escrow is ${escrow.status}, not 'active'`);
 
-    const amount = parseFloat(escrow.amount);
+    const amount = Number(escrow.amount);
     const currencyId = escrow.currency_id;
+    if (!Number.isFinite(amount) || amount <= 0 || !currencyId) {
+      throw new Error('Escrow amount or currency is invalid');
+    }
+
+    const sourceWallet = await Wallet.findById(escrow.source_wallet_id, client);
+    if (!sourceWallet) throw new Error('Escrow source wallet not found');
+    if (String(sourceWallet.user_id) !== String(escrow.payer_id) ||
+        String(sourceWallet.currency_id) !== String(currencyId)) {
+      throw new Error('Escrow source wallet owner or currency does not match escrow');
+    }
+    const balanceBefore = Number(sourceWallet.balance);
+    const availableBefore = Number(sourceWallet.available_balance);
+    const frozenBefore = Number(sourceWallet.frozen_balance);
+    if (![balanceBefore, availableBefore, frozenBefore].every(Number.isFinite) ||
+        frozenBefore < amount) {
+      throw new Error('Escrow source wallet balances are invalid or insufficient');
+    }
 
     const updatedWallet = await Wallet.unfreezeFrozen(escrow.source_wallet_id, amount, client);
     if (!updatedWallet) throw new Error('Failed to unfreeze expired escrow');
+    const balanceAfter = Number(updatedWallet.balance);
+    const availableAfter = Number(updatedWallet.available_balance);
+    const frozenAfter = Number(updatedWallet.frozen_balance);
+    if (![balanceAfter, availableAfter, frozenAfter].every(Number.isFinite) ||
+        Math.abs(balanceAfter - balanceBefore) > 0.000001 ||
+        Math.abs((availableAfter - availableBefore) - amount) > 0.000001 ||
+        Math.abs((frozenBefore - frozenAfter) - amount) > 0.000001) {
+      throw new Error('Escrow expiry wallet balance transition is inconsistent');
+    }
 
     const tx = await Transaction.create({
       walletId: escrow.source_wallet_id, userId: escrow.payer_id,
@@ -1187,24 +1730,27 @@ async function expireEscrow(escrowId) {
 
     await Transaction.createLedgerEntry({
       walletId: escrow.source_wallet_id, transactionId: tx.id,
-      creditAmount: amount, debitAmount: 0, currencyId,
-      balanceBefore: parseFloat(escrow.amount), balanceAfter: parseFloat(escrow.amount),
-      availableBefore: 0, availableAfter: amount,
-      frozenBefore: amount, frozenAfter: 0,
+      // Expiry moves existing funds from frozen to available; it creates no balance.
+      creditAmount: 0, debitAmount: 0, currencyId,
+      balanceBefore, balanceAfter, availableBefore, availableAfter, frozenBefore, frozenAfter,
       operationType: 'expire',
       description: 'Escrow expired'
     }, client);
 
     const updatedEscrow = await Escrow.updateStatus(escrow.id, 'expired', {}, client);
 
-    eventBus.publish('EscrowExpired', {
-      escrowId: escrow.id, payerId: escrow.payer_id, amount, currencyId,
-      timestamp: new Date().toISOString()
-    });
-
     return { success: true, message: 'Escrow expired, funds returned to payer',
-      escrowId: escrow.id, status: 'expired', amount };
+      escrowId: escrow.id, status: 'expired', amount,
+      event: { escrowId: escrow.id, payerId: escrow.payer_id, amount, currencyId } };
   });
+
+  try {
+    eventBus.publish('EscrowExpired', { ...result.event, timestamp: new Date().toISOString() });
+  } catch (error) {
+    console.error('[WalletService] Failed to publish EscrowExpired after commit:', error && error.message);
+  }
+  const { event, ...publicResult } = result;
+  return publicResult;
 }
 
 /**
@@ -1333,42 +1879,57 @@ async function processTripPayment({ tripId, passengerId, driverId, amount, curre
     throw new Error('tripId, passengerId and driverId are required for trip payment');
   }
 
-  // کمیسیون از Config خوانده میشود؛ مگر آنکه صراحتاً تزریق شود.
+  const configuredCommissionRate = parseFloat((config.trip.commissionRates || {}).general);
   const rate = (commissionRate == null)
-    ? parseFloat((config.trip.commissionRates || {}).general) || 15
+    ? (Number.isFinite(configuredCommissionRate) ? configuredCommissionRate : 15)
     : Number(commissionRate);
+  if (!Number.isFinite(rate) || rate < 0 || rate >= 100) {
+    throw new Error('Commission rate must be a finite number greater than or equal to 0 and less than 100');
+  }
+
   const commission = Math.round(amount * (rate / 100));
   const driverAmount = amount - commission;
   const referenceId = `trip-payment:${tripId}`;
-  const platformUserId = (config.wallet || {}).platformUserId || 'system-platform';
+  const passengerReferenceId = `${referenceId}:passenger`;
+  const platformReferenceId = `${referenceId}:platform`;
+  const driverReferenceId = `${referenceId}:driver`;
 
-  return await pg.transaction(async (client) => {
-    if (referenceId) {
-      const existing = await Transaction.findByReferenceId(referenceId);
-      if (existing) {
-        throw new Error(`Duplicate transaction: referenceId '${referenceId}' already exists`);
-      }
+  const result = await pg.transaction(async (client) => {
+    // Serialize concurrent retries before the existence check so callers receive a
+    // deterministic domain error instead of racing into the database unique index.
+    // Migration 005 creates idx_transactions_reference_unique for non-null references;
+    // that index remains the final integrity guard if application locking is bypassed.
+    await client.query(
+      'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',
+      [`wallet-reference:${String(passengerReferenceId)}`]
+    );
+    const existing = await Transaction.findByReferenceId(passengerReferenceId, client);
+    if (existing) {
+      throw new Error(`Duplicate transaction: referenceId '${referenceId}' already exists`);
     }
 
-    // ---- 1) کسر کرایه از کیف پول مسافر (اجازه بدهی) ----
+    // 1) Charge passenger. The DB forbids negative balances, so insufficient funds abort the whole settlement.
     const pWallet = await getOrCreateWallet(client, passengerId, currencyId);
     const pBalBefore = parseFloat(pWallet.balance);
     const pAvailBefore = parseFloat(pWallet.available_balance);
     const pFrozenBefore = parseFloat(pWallet.frozen_balance);
 
+    // Migration 030 explicitly supports passenger debt for completed trips.
+    // The per-wallet advisory lock acquired by getOrCreateWallet serializes
+    // settlements, so this pre-debit balance reliably determines debt status.
+    const debt = pAvailBefore < amount;
     const pUpdated = await Wallet.debitAllowNegative(pWallet.id, amount, client);
-    if (!pUpdated) throw new Error('Failed to debit passenger wallet');
+    if (!pUpdated) throw new Error('Unable to debit passenger wallet or wallet is inactive');
     const pBalAfter = parseFloat(pUpdated.balance);
     const pAvailAfter = parseFloat(pUpdated.available_balance);
     const pFrozenAfter = parseFloat(pUpdated.frozen_balance);
-    const debt = pAvailAfter < 0;
 
     const pTx = await Transaction.create({
       walletId: pWallet.id, userId: passengerId, tripId,
       amount, currencyId, type: 'DEBIT',
-      description: `TRIP_PAYMENT trip ${tripId}${debt ? ' (debt)' : ''}`,
+      description: `TRIP_PAYMENT trip ${tripId}`,
       status: debt ? 'pending' : 'success',
-      referenceId: `${referenceId}:passenger`,
+      referenceId: passengerReferenceId,
     }, client);
     await Transaction.createLedgerEntry({
       walletId: pWallet.id, transactionId: pTx.id,
@@ -1377,15 +1938,15 @@ async function processTripPayment({ tripId, passengerId, driverId, amount, curre
       availableBefore: pAvailBefore, availableAfter: pAvailAfter,
       frozenBefore: pFrozenBefore, frozenAfter: pFrozenAfter,
       operationType: 'trip_payment',
-      description: `TRIP_PAYMENT trip ${tripId}${debt ? ' (debt)' : ''}`,
-      referenceId,
+      description: `TRIP_PAYMENT trip ${tripId}`,
+      referenceId: passengerReferenceId,
     }, client);
 
-    // ---- 2) کمیسیون سیستم به کیف پول پلتفرم (فقط اگر > 0) ----
+    // 2) Credit platform commission.
     let platformCommissionId = null;
-
+    let platformEvent = null;
     if (commission > 0) {
-      const plWallet = await getOrCreateWallet(client, platformUserId, currencyId);
+      const plWallet = await getPlatformWallet(client, currencyId);
       const plBalBefore = parseFloat(plWallet.balance);
       const plAvailBefore = parseFloat(plWallet.available_balance);
       const plFrozenBefore = parseFloat(plWallet.frozen_balance);
@@ -1397,11 +1958,11 @@ async function processTripPayment({ tripId, passengerId, driverId, amount, curre
       const plFrozenAfter = parseFloat(plUpdated.frozen_balance);
 
       const plTx = await Transaction.create({
-        walletId: plWallet.id, userId: platformUserId, tripId,
+        walletId: plWallet.id, userId: null, tripId,
         amount: commission, currencyId, type: 'CREDIT',
         description: `TRIP_COMMISSION trip ${tripId}`,
         status: 'success',
-        referenceId: `${referenceId}:platform`,
+        referenceId: platformReferenceId,
       }, client);
       await Transaction.createLedgerEntry({
         walletId: plWallet.id, transactionId: plTx.id,
@@ -1411,20 +1972,25 @@ async function processTripPayment({ tripId, passengerId, driverId, amount, curre
         frozenBefore: plFrozenBefore, frozenAfter: plFrozenAfter,
         operationType: 'commission',
         description: `TRIP_COMMISSION trip ${tripId}`,
-        referenceId,
+        referenceId: platformReferenceId,
       }, client);
       platformCommissionId = plTx.id;
+      platformEvent = {
+        walletId: plWallet.id, userId: null, amount: commission, type: 'CREDIT',
+        availableBalance: plAvailAfter, frozenBalance: plFrozenAfter,
+        transactionId: plTx.id, description: `TRIP_COMMISSION trip ${tripId}`,
+      };
     }
 
-    // ---- 3) واریز مابقی به کیف پول راننده ----
+    // 3) Credit the driver's net revenue.
     const dWallet = await getOrCreateWallet(client, driverId, currencyId);
-    const dBAlBefore = parseFloat(dWallet.balance);
+    const dBalBefore = parseFloat(dWallet.balance);
     const dAvailBefore = parseFloat(dWallet.available_balance);
     const dFrozenBefore = parseFloat(dWallet.frozen_balance);
 
     const dUpdated = await Wallet.creditAvailableBalance(dWallet.id, driverAmount, client);
     if (!dUpdated) throw new Error('Failed to credit driver wallet');
-    const dBAlAfter = parseFloat(dUpdated.balance);
+    const dBalAfter = parseFloat(dUpdated.balance);
     const dAvailAfter = parseFloat(dUpdated.available_balance);
     const dFrozenAfter = parseFloat(dUpdated.frozen_balance);
 
@@ -1433,21 +1999,18 @@ async function processTripPayment({ tripId, passengerId, driverId, amount, curre
       amount: driverAmount, currencyId, type: 'CREDIT',
       description: `TRIP_REVENUE trip ${tripId}`,
       status: 'success',
-      referenceId: `${referenceId}:driver`,
+      referenceId: driverReferenceId,
     }, client);
     await Transaction.createLedgerEntry({
       walletId: dWallet.id, transactionId: dTx.id,
       creditAmount: driverAmount, debitAmount: 0, currencyId,
-      balanceBefore: dBAlBefore, balanceAfter: dBAlAfter,
+      balanceBefore: dBalBefore, balanceAfter: dBalAfter,
       availableBefore: dAvailBefore, availableAfter: dAvailAfter,
       frozenBefore: dFrozenBefore, frozenAfter: dFrozenAfter,
       operationType: 'trip_revenue',
       description: `TRIP_REVENUE trip ${tripId}`,
-      referenceId,
+      referenceId: driverReferenceId,
     }, client);
-
-    publishBalanceChangedEvent(pWallet.id, passengerId, amount, 'DEBIT', currencyId, pAvailAfter, pFrozenAfter, pTx.id, `TRIP_PAYMENT trip ${tripId}`);
-    publishBalanceChangedEvent(dWallet.id, driverId, driverAmount, 'CREDIT', currencyId, dAvailAfter, dFrozenAfter, dTx.id, `TRIP_REVENUE trip ${tripId}`);
 
     return {
       success: true,
@@ -1462,16 +2025,36 @@ async function processTripPayment({ tripId, passengerId, driverId, amount, curre
       passengerTransactionId: pTx.id,
       driverTransactionId: dTx.id,
       platformCommissionId,
+      events: [
+        { walletId: pWallet.id, userId: passengerId, amount, type: 'DEBIT', availableBalance: pAvailAfter, frozenBalance: pFrozenAfter, transactionId: pTx.id, description: `TRIP_PAYMENT trip ${tripId}` },
+        ...(platformEvent ? [platformEvent] : []),
+        { walletId: dWallet.id, userId: driverId, amount: driverAmount, type: 'CREDIT', availableBalance: dAvailAfter, frozenBalance: dFrozenAfter, transactionId: dTx.id, description: `TRIP_REVENUE trip ${tripId}` },
+      ],
     };
   });
+
+  // Publish only after PostgreSQL has committed. Event delivery must not make
+  // a committed financial operation look like a failed transaction.
+  for (const event of result.events) {
+    try {
+      publishBalanceChangedEvent(
+        event.walletId, event.userId, event.amount, event.type, currencyId,
+        event.availableBalance, event.frozenBalance, event.transactionId, event.description
+      );
+    } catch (error) {
+      console.error('[WalletService] Failed to publish WalletBalanceChanged after trip settlement:', error && error.message);
+    }
+  }
+  const { events, ...publicResult } = result;
+  return publicResult;
 }
 
 /**
  * پردازش جریمه لغو سفر (P7-1) — تراکنش اتمیک چندکیفپوله.
  *
  * با دریافت رویداد کانونیک `TripCancelled` فراخوانی میشود و در یک تراکنش:
- *   1. مبلغ `penaltyAmount` از کیف پول مسافر کسر میشود (CANCELLATION_PENALTY)
- *      — اجازه بدهی (منفی شدن) مطابق سیاست P5-1.
+ *   1. مبلغ `penaltyAmount` از کیف پول مسافر کسر میشود (CANCELLATION_PENALTY).
+ *      موجودی منفی مجاز نیست؛ در صورت کمبود موجودی، کل تسویه لغو می‌شود.
  *   2. سهم راننده (driverShare٪ از Config: wallet.cancellationDriverShare)
  *      به کیف پول راننده واریز میشود (CANCELLATION_COMPENSATION).
  *   3. مابقی به کیف پول پلتفرم واریز میشود (CANCELLATION_PLATFORM_SHARE).
@@ -1488,36 +2071,45 @@ async function processCancellationPenalty({
   }
 
   const referenceId = `trip-penalty:${tripId}`;
-  const platformUserId = (config.wallet || {}).platformUserId || 'system-platform';
+  const passengerReferenceId = `${referenceId}:passenger`;
+  const driverReferenceId = `${referenceId}:driver`;
+  const platformReferenceId = `${referenceId}:platform`;
+  const configuredDriverShare = parseFloat((config.wallet || {}).cancellationDriverShare);
   const sharePct = (driverShare == null)
-    ? parseFloat((config.wallet || {}).cancellationDriverShare) || 80
+    ? (Number.isFinite(configuredDriverShare) ? configuredDriverShare : 80)
     : Number(driverShare);
+  if (!Number.isFinite(sharePct) || sharePct < 0 || sharePct > 100) {
+    throw new Error('Driver share must be a finite number between 0 and 100');
+  }
 
-  return await pg.transaction(async (client) => {
-    const existing = await Transaction.findByReferenceId(referenceId);
+  const result = await pg.transaction(async (client) => {
+    // Serialize concurrent cancellation-penalty retries before the lookup.
+    await client.query(
+      'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',
+      [`wallet-reference:${String(passengerReferenceId)}`]
+    );
+    const existing = await Transaction.findByReferenceId(passengerReferenceId, client);
     if (existing) {
       throw new Error(`Duplicate transaction: referenceId '${referenceId}' already exists`);
     }
 
-    // ---- 1) کسر جریمه از کیف پول مسافر (اجازه بدهی) ----
     const pWallet = await getOrCreateWallet(client, passengerId, currencyId);
     const pBalBefore = parseFloat(pWallet.balance);
     const pAvailBefore = parseFloat(pWallet.available_balance);
     const pFrozenBefore = parseFloat(pWallet.frozen_balance);
-
-    const pUpdated = await Wallet.debitAllowNegative(pWallet.id, penaltyAmount, client);
-    if (!pUpdated) throw new Error('Failed to debit passenger for cancellation penalty');
+    const pUpdated = await Wallet.debitAvailableBalance(pWallet.id, penaltyAmount, client);
+    if (!pUpdated) throw new Error('Insufficient available balance or inactive passenger wallet for cancellation penalty');
     const pBalAfter = parseFloat(pUpdated.balance);
     const pAvailAfter = parseFloat(pUpdated.available_balance);
     const pFrozenAfter = parseFloat(pUpdated.frozen_balance);
-    const debt = pAvailAfter < 0;
+    const debt = false;
 
     const pTx = await Transaction.create({
       walletId: pWallet.id, userId: passengerId, tripId,
       amount: penaltyAmount, currencyId, type: 'DEBIT',
-      description: `CANCELLATION_PENALTY trip ${tripId}${debt ? ' (debt)' : ''}`,
-      status: debt ? 'pending' : 'success',
-      referenceId: `${referenceId}:passenger`,
+      description: `CANCELLATION_PENALTY trip ${tripId}`,
+      status: 'success',
+      referenceId: passengerReferenceId,
     }, client);
     await Transaction.createLedgerEntry({
       walletId: pWallet.id, transactionId: pTx.id,
@@ -1527,21 +2119,25 @@ async function processCancellationPenalty({
       frozenBefore: pFrozenBefore, frozenAfter: pFrozenAfter,
       operationType: 'cancellation_penalty',
       description: `CANCELLATION_PENALTY trip ${tripId}`,
-      referenceId,
+      referenceId: passengerReferenceId,
     }, client);
 
-    publishBalanceChangedEvent(pWallet.id, passengerId, penaltyAmount, 'DEBIT', currencyId, pAvailAfter, pFrozenAfter, pTx.id, `CANCELLATION_PENALTY trip ${tripId}`);
+    const events = [{
+      walletId: pWallet.id, userId: passengerId, amount: penaltyAmount, type: 'DEBIT',
+      availableBalance: pAvailAfter, frozenBalance: pFrozenAfter, transactionId: pTx.id,
+      description: `CANCELLATION_PENALTY trip ${tripId}`,
+    }];
 
-    // ---- 2) واریز سهم راننده (CANCELLATION_COMPENSATION) ----
-    const driverCompensation = Math.round(penaltyAmount * (sharePct / 100));
+    // If no driver is assigned, no driver share is allocated; the platform receives the full penalty.
+    const driverCompensation = driverId ? Math.round(penaltyAmount * (sharePct / 100)) : 0;
     let driverCompensationId = null;
     if (driverId && driverCompensation > 0) {
       const dWallet = await getOrCreateWallet(client, driverId, currencyId);
       const dBalBefore = parseFloat(dWallet.balance);
       const dAvailBefore = parseFloat(dWallet.available_balance);
       const dFrozenBefore = parseFloat(dWallet.frozen_balance);
-
-      const dUpdated = await Wallet.credit(dWallet.id, driverCompensation, client);
+      const dUpdated = await Wallet.creditAvailableBalance(dWallet.id, driverCompensation, client);
+      if (!dUpdated) throw new Error('Failed to credit driver cancellation compensation');
       const dBalAfter = parseFloat(dUpdated.balance);
       const dAvailAfter = parseFloat(dUpdated.available_balance);
       const dFrozenAfter = parseFloat(dUpdated.frozen_balance);
@@ -1550,8 +2146,7 @@ async function processCancellationPenalty({
         walletId: dWallet.id, userId: driverId, tripId,
         amount: driverCompensation, currencyId, type: 'CREDIT',
         description: `CANCELLATION_COMPENSATION trip ${tripId} (${sharePct}% of ${penaltyAmount})`,
-        status: 'success',
-        referenceId: `${referenceId}:driver`,
+        status: 'success', referenceId: driverReferenceId,
       }, client);
       await Transaction.createLedgerEntry({
         walletId: dWallet.id, transactionId: dTx.id,
@@ -1561,31 +2156,29 @@ async function processCancellationPenalty({
         frozenBefore: dFrozenBefore, frozenAfter: dFrozenAfter,
         operationType: 'cancellation_compensation',
         description: `CANCELLATION_COMPENSATION trip ${tripId}`,
-        referenceId,
+        referenceId: driverReferenceId,
       }, client);
       driverCompensationId = dTx.id;
     }
 
-    // ---- 3) واریز مابقی به کیف پول پلتفرم (CANCELLATION_PLATFORM_SHARE) ----
     const platformShare = Math.max(0, penaltyAmount - driverCompensation);
     let platformShareId = null;
     if (platformShare > 0) {
-      const plWallet = await getOrCreateWallet(client, platformUserId, currencyId);
+      const plWallet = await getPlatformWallet(client, currencyId);
       const plBalBefore = parseFloat(plWallet.balance);
       const plAvailBefore = parseFloat(plWallet.available_balance);
       const plFrozenBefore = parseFloat(plWallet.frozen_balance);
-
-      const plUpdated = await Wallet.credit(plWallet.id, platformShare, client);
+      const plUpdated = await Wallet.creditAvailableBalance(plWallet.id, platformShare, client);
+      if (!plUpdated) throw new Error('Failed to credit platform cancellation share');
       const plBalAfter = parseFloat(plUpdated.balance);
       const plAvailAfter = parseFloat(plUpdated.available_balance);
       const plFrozenAfter = parseFloat(plUpdated.frozen_balance);
 
       const plTx = await Transaction.create({
-        walletId: plWallet.id, userId: platformUserId, tripId,
+        walletId: plWallet.id, userId: null, tripId,
         amount: platformShare, currencyId, type: 'CREDIT',
         description: `CANCELLATION_PLATFORM_SHARE trip ${tripId}`,
-        status: 'success',
-        referenceId: `${referenceId}:platform`,
+        status: 'success', referenceId: platformReferenceId,
       }, client);
       await Transaction.createLedgerEntry({
         walletId: plWallet.id, transactionId: plTx.id,
@@ -1595,9 +2188,14 @@ async function processCancellationPenalty({
         frozenBefore: plFrozenBefore, frozenAfter: plFrozenAfter,
         operationType: 'cancellation_platform_share',
         description: `CANCELLATION_PLATFORM_SHARE trip ${tripId}`,
-        referenceId,
+        referenceId: platformReferenceId,
       }, client);
       platformShareId = plTx.id;
+      events.push({
+        walletId: plWallet.id, userId: null, amount: platformShare, type: 'CREDIT',
+        availableBalance: plAvailAfter, frozenBalance: plFrozenAfter, transactionId: plTx.id,
+        description: `CANCELLATION_PLATFORM_SHARE trip ${tripId}`,
+      });
     }
 
     return {
@@ -1613,8 +2211,23 @@ async function processCancellationPenalty({
       passengerTransactionId: pTx.id,
       driverCompensationId,
       platformShareId,
+      events,
     };
   });
+
+  // Do not publish balance events until the database transaction has committed.
+  for (const event of result.events) {
+    try {
+      publishBalanceChangedEvent(
+        event.walletId, event.userId, event.amount, event.type, currencyId,
+        event.availableBalance, event.frozenBalance, event.transactionId, event.description
+      );
+    } catch (error) {
+      console.error('[WalletService] Failed to publish WalletBalanceChanged after cancellation settlement:', error && error.message);
+    }
+  }
+  const { events, ...publicResult } = result;
+  return publicResult;
 }
 
 module.exports = {

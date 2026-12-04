@@ -32,6 +32,12 @@ try {
   );
 }
 
+const isProduction = process.env.NODE_ENV === 'production';
+const wsCorsOrigin = process.env.WS_CORS_ORIGIN || (isProduction ? null : '*');
+if (isProduction && !wsCorsOrigin) {
+  throw new Error('[websocket-service] FATAL: WS_CORS_ORIGIN is required in production');
+}
+
 const config = {
   port: parseInt(process.env.WS_PORT, 10) || 3020,
   env: process.env.NODE_ENV || 'development',
@@ -52,7 +58,7 @@ const config = {
   },
 
   cors: {
-    origin: process.env.WS_CORS_ORIGIN || '*',
+    origin: wsCorsOrigin,
     methods: ['GET', 'POST'],
   },
 

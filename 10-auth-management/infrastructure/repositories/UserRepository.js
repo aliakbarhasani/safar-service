@@ -1,4 +1,5 @@
 const { Pool } = require('pg');
+const { getPhoneNumberLookupCandidates } = require('../../domain/services/PhoneNumber');
 
 class UserRepository {
   constructor() {
@@ -12,8 +13,8 @@ class UserRepository {
         host: process.env.PG_HOST || '127.0.0.1',
         port: parseInt(process.env.PG_PORT, 10) || 5432,
         database: process.env.PG_DATABASE || 'safar_service',
-        user: process.env.PG_USER || 'postgres',
-        password: process.env.PG_PASSWORD || 'postgres',
+        user: process.env.PG_USER || (process.env.NODE_ENV === 'production' ? undefined : 'postgres'),
+        password: process.env.PG_PASSWORD || (process.env.NODE_ENV === 'production' ? undefined : 'postgres'),
         max: 5,
         idleTimeoutMillis: 30000,
         connectionTimeoutMillis: 5000,
@@ -34,15 +35,37 @@ class UserRepository {
   }
 
   async findByPhoneNumber(phoneNumber) {
+    const candidates = getPhoneNumberLookupCandidates(phoneNumber);
+    if (candidates.length === 0) return null;
+
     const dbReady = await this._isDBReady();
     if (!dbReady) return null;
 
     const result = await this.pool.query(
       `SELECT id, phone_number, first_name, last_name, email, role, status, created_at
-       FROM users WHERE phone_number = $1 AND deleted_at IS NULL LIMIT 1`,
-      [phoneNumber]
+       FROM users
+       WHERE phone_number = ANY($1::text[]) AND deleted_at IS NULL
+       ORDER BY array_position($1::text[], phone_number::text) ASC
+       LIMIT 1`,
+      [candidates]
     );
 
+    return result.rows.length > 0 ? result.rows[0] : null;
+  }
+
+  async findByEmail(email) {
+    const normalizedEmail = String(email || '').trim().toLowerCase();
+    if (!normalizedEmail) return null;
+    const dbReady = await this._isDBReady();
+    if (!dbReady) throw new Error('Database not available');
+
+    const result = await this.pool.query(
+      `SELECT id, phone_number, first_name, last_name, email, password_hash, role, status, is_email_verified, created_at
+       FROM users
+       WHERE LOWER(BTRIM(email)) = $1 AND deleted_at IS NULL
+       LIMIT 1`,
+      [normalizedEmail]
+    );
     return result.rows.length > 0 ? result.rows[0] : null;
   }
 
@@ -88,7 +111,7 @@ class UserRepository {
         phoneNumber,
         firstName,
         lastName,
-        email,
+        email ? String(email).trim().toLowerCase() : null,
         passwordHash,
         role,
         status,

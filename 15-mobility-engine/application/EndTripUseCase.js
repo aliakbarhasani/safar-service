@@ -8,11 +8,9 @@
  * that the Wallet `TripCompleted` subscriber consumes to process the
  * passenger payment / driver revenue / platform commission.
  *
- * Fare resolution (P5-1, intentionally simple for now):
- *   1. use an explicit `finalFare` input if provided, else
- *   2. use the quote's `estimated_cost` when available, else
- *   3. compute a simple distance-based fare = haversineKm * perKmRate,
- *      clamped to the trip's `defaultCost`.
+ * Fare resolution: use a validated server-authoritative final fare, or the
+ * persisted estimate created from the pricing quote. Never invent a settlement
+ * amount from straight-line distance when the authoritative fare is missing.
  */
 
 const Trip = require('../domain/models/Trip');
@@ -44,7 +42,7 @@ class EndTripUseCase {
         this.emitEvent = typeof emitEvent === 'function' ? emitEvent : () => {};
     }
 
-    execute({ tripId, changedByUserId = null, finalFare = null }) {
+    execute({ tripId, changedByUserId = null, finalFare = null, driverId = null, actorRole = 'driver' }) {
         if (!tripId) {
             const error = new Error('پارامتر tripId الزامی است.');
             error.code = 'END_TRIP_VALIDATION';
@@ -55,6 +53,7 @@ class EndTripUseCase {
         return (async () => {
             const db = this.tripRepository.db;
             const client = await db.connect();
+            let committed = false;
             try {
                 await client.query('BEGIN');
 
@@ -62,6 +61,15 @@ class EndTripUseCase {
                 const row = await this.tripRepository.getTripByIdForUpdate(tripId, client);
                 if (!row) {
                     throw new TripNotFoundError(tripId);
+                }
+
+                // SECURITY: فقط رانندهٔ تخصیص‌یافته یا مدیر ارشد مجاز به پایان سفر است.
+                if (String(actorRole).toLowerCase() !== 'super_admin'
+                    && (!driverId || String(row.driver_id) !== String(driverId))) {
+                    const error = new Error('این سفر به رانندهٔ احرازشده تخصیص نیافته است.');
+                    error.code = 'TRIP_FORBIDDEN';
+                    error.statusCode = 403;
+                    throw error;
                 }
 
                 // ب) گذار دامنه: IN_PROGRESS -> COMPLETED
@@ -90,17 +98,39 @@ class EndTripUseCase {
                     client,
                 );
 
-                await client.query('COMMIT');
-
                 const currency = updated.currency_id || 'IRT';
-                // هـ) انتشار رویداد دامنه پس از Commit (مصرف توسط Wallet)
-                this.emitEvent(TripDomainEvents.TripCompleted, {
-                    tripId,
-                    passengerId: updated.passenger_id,
-                    driverId: updated.driver_id,
-                    amount: fare,
-                    currency,
-                });
+
+                // ثبت پایدار رویداد در همان تراکنش سفر؛ اگر درج Outbox شکست بخورد،
+                // تکمیل سفر هم rollback می‌شود تا وضعیت مالی از وضعیت سفر جدا نشود.
+                if (this.tripRepository.outboxRepository) {
+                    await this.tripRepository.outboxRepository.insert({
+                        aggregateId: String(tripId),
+                        eventType: TripDomainEvents.TripCompleted,
+                        payload: {
+                            tripId: String(tripId),
+                            passengerId: updated.passenger_id,
+                            driverId: updated.driver_id,
+                            amount: fare,
+                            currency,
+                        },
+                    }, client);
+                }
+
+                await client.query('COMMIT');
+                committed = true;
+                // هـ) انتشار سریع رویداد پس از Commit. Outbox منبع پایدار است؛
+                // شکست انتشار زنده نباید نتیجهٔ تراکنشِ commit‌شده را به خطا تبدیل کند.
+                try {
+                    await this.emitEvent(TripDomainEvents.TripCompleted, {
+                        tripId,
+                        passengerId: updated.passenger_id,
+                        driverId: updated.driver_id,
+                        amount: fare,
+                        currency,
+                    });
+                } catch (publishError) {
+                    // OutboxRelay will retry durable delivery; don't report a false rollback.
+                }
 
                 return {
                     tripId: updated.id,
@@ -112,7 +142,13 @@ class EndTripUseCase {
                     currency,
                 };
             } catch (error) {
-                await client.query('ROLLBACK');
+                if (!committed) {
+                    try {
+                        await client.query('ROLLBACK');
+                    } catch (rollbackError) {
+                        // Preserve the original failure; the connection is released below.
+                    }
+                }
                 throw error;
             } finally {
                 client.release();
@@ -120,19 +156,28 @@ class EndTripUseCase {
         })();
     }
 
-    /** Fare fallback chain: input -> estimated_cost -> distance-based simple calc. */
+    /**
+     * Resolve settlement amount only from a valid, server-authoritative fare.
+     * Missing pricing data must stop settlement rather than silently charge a
+     * guessed amount.
+     */
     _resolveFare(finalFare, row) {
-        if (finalFare != null && Number(finalFare) > 0) {
-            return Math.round(Number(finalFare));
+        if (finalFare != null) {
+            const amount = Number(finalFare);
+            if (Number.isFinite(amount) && amount > 0) return Math.round(amount);
+            const error = new Error('مبلغ کرایهٔ نهایی معتبر نیست.');
+            error.code = 'INVALID_FINAL_FARE';
+            error.statusCode = 400;
+            throw error;
         }
-        if (row.estimated_cost && Number(row.estimated_cost) > 0) {
-            return Math.round(Number(row.estimated_cost));
-        }
-        const perKmRate = parseFloat((config.trip || {}).perKmRate) || 2000;
-        const km = haversineKm(row.origin_lat, row.origin_lng, row.dest_lat, row.dest_lng);
-        const computed = Math.round(km * perKmRate);
-        const floor = parseInt((config.trip || {}).defaultCost, 10) || 0;
-        return Math.max(computed, floor);
+
+        const estimated = Number(row.estimated_cost);
+        if (Number.isFinite(estimated) && estimated > 0) return Math.round(estimated);
+
+        const error = new Error('قیمت معتبر برای تسویهٔ این سفر موجود نیست؛ ابتدا قیمت سفر را از سامانهٔ قیمت‌گذاری تأیید کنید.');
+        error.code = 'FINAL_FARE_UNAVAILABLE';
+        error.statusCode = 409;
+        throw error;
     }
 }
 

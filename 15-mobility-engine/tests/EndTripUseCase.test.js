@@ -38,7 +38,7 @@ function runTrip({ tripRow, updatedRow, finalFare = null, changedByUserId = null
     tripRepository: repo,
     emitEvent: (event, data) => repo.emitted.push({ event, data }),
   });
-  return uc.execute({ tripId: 'trip-1', changedByUserId, finalFare }).then((result) => ({
+  return uc.execute({ tripId: 'trip-1', changedByUserId, driverId: tripRow.driver_id, finalFare }).then((result) => ({
     result,
     emitted: repo.emitted,
     repo,
@@ -95,22 +95,98 @@ describe('EndTripUseCase (P5-1 trip completion)', () => {
     expect(emitted[0].data.amount).toBe(75000);
   });
 
-  test('computes a simple distance-based fare as final fallback', async () => {
+  test('refuses settlement when no authoritative fare is available', async () => {
     const tripRow = {
       id: 'trip-1',
       status: 'IN_PROGRESS',
       passenger_id: 'user-pass',
       driver_id: 'user-driver',
-      estimated_cost: 0, // force distance path
+      estimated_cost: 0,
       origin_lat: 35.6892, origin_lng: 51.389,
-      dest_lat: 35.832, dest_lng: 50.992, // ~40km
+      dest_lat: 35.832, dest_lng: 50.992,
       currency_id: 'IRT',
     };
-    // perKmRate default 2000 -> 40 * 2000 ~= 80000
-    const { emitted } = await runTrip({ tripRow, updatedRow: COMPLETED_ROW });
-    const amount = emitted[0].data.amount;
-    expect(amount).toBeGreaterThan(0);
-    expect(emitted[0].data.currency).toBe('IRT');
+    const repo = makeFakeTripRepo({ tripRow, updatedRow: COMPLETED_ROW });
+    const uc = new EndTripUseCase({ tripRepository: repo, emitEvent: () => {} });
+
+    await expect(uc.execute({ tripId: 'trip-1', driverId: 'user-driver' })).rejects.toMatchObject({
+      code: 'FINAL_FARE_UNAVAILABLE',
+      statusCode: 409,
+    });
+    expect(repo.client.query).toHaveBeenCalledWith(expect.stringContaining('ROLLBACK'));
+    expect(repo.updateTripStatus).not.toHaveBeenCalled();
+    expect(repo.emitted).toHaveLength(0);
+  });
+
+
+  test('keeps committed settlement successful if best-effort live event publishing throws', async () => {
+    const tripRow = {
+      id: 'trip-1',
+      status: 'IN_PROGRESS',
+      passenger_id: 'user-pass',
+      driver_id: 'user-driver',
+      estimated_cost: 75000,
+      currency_id: 'IRT',
+    };
+    const repo = makeFakeTripRepo({ tripRow, updatedRow: COMPLETED_ROW });
+    const uc = new EndTripUseCase({
+      tripRepository: repo,
+      emitEvent: () => { throw new Error('temporary publisher failure'); },
+    });
+
+    const result = await uc.execute({
+      tripId: 'trip-1',
+      driverId: 'user-driver',
+    });
+
+    expect(result.status).toBe('COMPLETED');
+    expect(result.amount).toBe(75000);
+    expect(repo.client.query).toHaveBeenCalledWith('COMMIT');
+    expect(repo.client.query).not.toHaveBeenCalledWith('ROLLBACK');
+  });
+
+  test('keeps committed settlement successful if asynchronous live event publishing rejects', async () => {
+    const tripRow = {
+      id: 'trip-1',
+      status: 'IN_PROGRESS',
+      passenger_id: 'user-pass',
+      driver_id: 'user-driver',
+      estimated_cost: 75000,
+      currency_id: 'IRT',
+    };
+    const repo = makeFakeTripRepo({ tripRow, updatedRow: COMPLETED_ROW });
+    const uc = new EndTripUseCase({
+      tripRepository: repo,
+      emitEvent: async () => { throw new Error('asynchronous publisher failure'); },
+    });
+
+    const result = await uc.execute({ tripId: 'trip-1', driverId: 'user-driver' });
+
+    expect(result.status).toBe('COMPLETED');
+    expect(result.amount).toBe(75000);
+    expect(repo.client.query).toHaveBeenCalledWith('COMMIT');
+    expect(repo.client.query).not.toHaveBeenCalledWith('ROLLBACK');
+  });
+
+  test('rejects completion when the authenticated driver is not assigned to the trip', async () => {
+    const tripRow = {
+      id: 'trip-1',
+      status: 'IN_PROGRESS',
+      passenger_id: 'user-pass',
+      driver_id: 'assigned-driver',
+      estimated_cost: 75000,
+      currency_id: 'IRT',
+    };
+    const repo = makeFakeTripRepo({ tripRow, updatedRow: COMPLETED_ROW });
+    const uc = new EndTripUseCase({ tripRepository: repo, emitEvent: () => {} });
+
+    await expect(uc.execute({
+      tripId: 'trip-1',
+      driverId: 'different-driver',
+    })).rejects.toMatchObject({ code: 'TRIP_FORBIDDEN', statusCode: 403 });
+
+    expect(repo.updateTripStatus).not.toHaveBeenCalled();
+    expect(repo.client.query).toHaveBeenCalledWith(expect.stringContaining('ROLLBACK'));
   });
 
   test('throws TripNotFoundError when the trip does not exist', async () => {

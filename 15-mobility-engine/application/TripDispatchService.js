@@ -31,6 +31,8 @@ class TripDispatchService {
     redisClient,
     eventBus = null,
     dispatchTimeoutQueue = null,
+    tripOfferRepository = null,
+    tripRepository = null,
     ttlSeconds = DISPATCH_TTL_SECONDS,
     radiusKm = DISPATCH_RADIUS_KM,
   } = {}) {
@@ -43,6 +45,8 @@ class TripDispatchService {
     this.redis = redisClient;
     this.eventBus = eventBus;
     this.dispatchTimeoutQueue = dispatchTimeoutQueue;
+    this.tripOfferRepository = tripOfferRepository;
+    this.tripRepository = tripRepository;
     this.ttlSeconds = ttlSeconds;
     this.radiusKm = radiusKm;
   }
@@ -54,10 +58,22 @@ class TripDispatchService {
    * @param {number} originLat - عرض جغرافیایی مبدأ
    * @returns {Promise<{status: string, driverId?: string, tripId: string}>}
    */
-  async dispatchTrip(tripId, originLon, originLat) {
+  async dispatchTrip(tripId, originLon, originLat, { excludeDriverIds = [] } = {}) {
     if (!tripId) throw new Error('tripId is required');
     if (originLon == null || originLat == null) {
       throw new Error('originLon and originLat are required');
+    }
+    if (this.redis.status === 'offline') {
+      const error = new Error('Redis is unavailable; trip dispatch cannot safely create an offer.');
+      error.code = 'DISPATCH_REDIS_UNAVAILABLE';
+      error.statusCode = 503;
+      throw error;
+    }
+
+    const dispatchKey = this._buildDispatchKey(tripId);
+    const existingDriverId = await this.redis.get(dispatchKey);
+    if (existingDriverId) {
+      return { status: 'DRIVER_ALREADY_PROPOSED', tripId, driverId: String(existingDriverId) };
     }
 
     // ۱) یافتن رانندگان نزدیک (مرتب‌شده بر اساس فاصله)
@@ -73,7 +89,7 @@ class TripDispatchService {
     }
 
     // ۲) انتخاب اولین راننده ONLINE و AVAILABLE
-    const selectedDriver = await this._selectAvailableDriver(nearbyDrivers, tripId);
+    const selectedDriver = await this._selectAvailableDriver(nearbyDrivers, tripId, excludeDriverIds);
 
     if (!selectedDriver) {
       this._publishEvent('NoDriverFound', {
@@ -85,8 +101,35 @@ class TripDispatchService {
     }
 
     // ۳) ذخیره کاندیدا در Redis با TTL (جلوگیری از ارسال همزمان)
-    const dispatchKey = this._buildDispatchKey(tripId);
-    await this.redis.set(dispatchKey, selectedDriver.driverId, 'EX', this.ttlSeconds);
+    // Claim the dispatch slot atomically; GET followed by SET would race under
+    // duplicate TripCreated delivery and could invite multiple drivers.
+    const claimed = await this.redis.set(
+      dispatchKey,
+      selectedDriver.driverId,
+      'NX',
+      'EX',
+      this.ttlSeconds + 10, // keep dispatch marker alive beyond the delayed timeout
+    );
+    if (claimed !== 'OK' && claimed !== true) {
+      const existingDriverId = await this.redis.get(dispatchKey);
+      return { status: 'DRIVER_ALREADY_PROPOSED', tripId, driverId: existingDriverId ? String(existingDriverId) : undefined };
+    }
+
+    // Persist the offer under the key accepted by AcceptTripUseCase.
+    // The legacy dispatch key alone is not sufficient to prove the driver was invited.
+    if (this.tripOfferRepository) {
+      try {
+        await this.tripOfferRepository.createOffer(tripId, selectedDriver.driverId, this.ttlSeconds);
+      } catch (error) {
+        try {
+          const currentDriverId = await this.redis.get(dispatchKey);
+          if (String(currentDriverId) === String(selectedDriver.driverId)) {
+            await this.redis.del(dispatchKey);
+          }
+        } catch (_) { /* TTL is the fallback */ }
+        throw error;
+      }
+    }
 
     // ۳.۵) زمان‌بندی تایم‌اوت در صف BullMQ (P3-4)
     if (this.dispatchTimeoutQueue) {
@@ -131,19 +174,46 @@ class TripDispatchService {
       return { status: 'ALREADY_RESOLVED', tripId };
     }
 
-    // حذف راننده قبلی و شروع جستجوی مجدد
-    await this.redis.del(dispatchKey);
+    // Do not re-dispatch trips that were accepted, cancelled, or completed.
+    if (!this.tripRepository || typeof this.tripRepository.getTripById !== 'function') {
+      const error = new Error('Trip repository is required to safely retry dispatch timeouts.');
+      error.code = 'DISPATCH_TRIP_LOOKUP_UNAVAILABLE';
+      error.statusCode = 503;
+      throw error;
+    }
+    const trip = await this.tripRepository.getTripById(tripId);
+    const status = String(trip && trip.status || '').toUpperCase();
+    if (!trip || !['REQUESTED', 'SEARCHING'].includes(status)) {
+      await this.redis.del(dispatchKey);
+      return { status: 'ALREADY_RESOLVED', tripId };
+    }
 
-    // انتشار رویداد برای جستجوی مجدد (با راننده بعدی)
+    // The acceptance path holds this lock through the successful state change.
+    // If it exists, don't race an in-flight acceptance with another offer.
+    const acceptanceLock = await this.redis.get(`trip_lock:${tripId}`);
+    if (acceptanceLock) {
+      return { status: 'ALREADY_RESOLVED', tripId };
+    }
+
+    await this.redis.del(dispatchKey);
     this._publishEvent('TripDispatchTimeout', {
       tripId,
-      previousDriverId: existingDriverId,
-      message: 'Driver did not accept within timeout, retrying with next driver',
+      previousDriverId: String(existingDriverId),
+      message: 'Driver did not accept within timeout; trying the next available driver',
     });
 
-    // پیدا کردن مختصات سفر از طریق یک get کردن ساده (در نسخه کامل از tripRepository)
-    // برای سادگی، رویداد را منتشر می‌کنیم و UseCase اصلی dispatchTrip را دوباره فراخوانی می‌کند
-    return { status: 'RETRY_INITIATED', tripId, previousDriverId: existingDriverId };
+    const originLng = Number(trip.origin_lng);
+    const originLat = Number(trip.origin_lat);
+    if (!Number.isFinite(originLng) || !Number.isFinite(originLat)) {
+      const error = new Error('Trip origin coordinates are unavailable for dispatch retry.');
+      error.code = 'DISPATCH_ORIGIN_MISSING';
+      error.statusCode = 503;
+      throw error;
+    }
+
+    return this.dispatchTrip(tripId, originLng, originLat, {
+      excludeDriverIds: [String(existingDriverId)],
+    });
   }
 
   /**
@@ -153,12 +223,17 @@ class TripDispatchService {
    * @returns {Promise<{driverId: string, distanceKm: number}|null>}
    * @private
    */
-  async _selectAvailableDriver(nearbyDrivers, tripId) {
+  async _selectAvailableDriver(nearbyDrivers, tripId, excludeDriverIds = []) {
+    const excluded = new Set((excludeDriverIds || []).map(String));
     for (const driver of nearbyDrivers) {
+      if (excluded.has(String(driver.driverId))) continue;
       try {
         const driverInfo = await this.driverService.findById(driver.driverId);
-        if (driverInfo && driverInfo.operationalStatus === 'available') {
-          return { driverId: driver.driverId, distanceKm: driver.distanceKm };
+        // DriverService's canonical operational state is "online", not "available".
+        if (driverInfo
+            && driverInfo.operationalStatus === 'online'
+            && driverInfo.accountStatus === 'verified') {
+          return { driverId: driver.driverId, distanceKm: driver.distanceKm ?? driver.distance ?? null };
         }
       } catch (err) {
         // خطا در دریافت اطلاعات راننده -> ادامه به راننده بعدی

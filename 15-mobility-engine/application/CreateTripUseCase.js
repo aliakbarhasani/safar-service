@@ -3,7 +3,7 @@
  *
  * Orchestrates trip creation inside a single DB transaction:
  *   1) validates serviceType against the central ServiceTypes dictionary,
- *   2) consumes the pricing quote (atomic, concurrency-safe),
+ *   2) validates the cached coordinate-bound quote and consumes SQL quote atomically,
  *   3) builds the rich Trip domain entity,
  *   4) persists the trip row (`trips`) + initial timeline row (`trip_timeline`),
  *   5) emits TRIP_REQUESTED / DRIVER_SEARCH_STARTED domain events,
@@ -26,6 +26,32 @@ function haversineMeters(lat1, lng1, lat2, lng2) {
     const a = Math.sin(dLat / 2) ** 2 +
         Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
     return 2 * R * Math.asin(Math.sqrt(a));
+}
+
+function assertQuoteMatchesInput(quote, { originLat, originLng, destLat, destLng, serviceType }) {
+    if (quote.serviceType && quote.serviceType !== serviceType) {
+        const error = new Error('نوع سرویس با پیش‌فاکتور مطابقت ندارد.');
+        error.code = 'INVALID_QUOTE';
+        error.statusCode = 400;
+        throw error;
+    }
+
+    const quoteCoordinates = [quote.originLat, quote.originLng, quote.destLat, quote.destLng].map(Number);
+    if (quoteCoordinates.some((value) => !Number.isFinite(value))) {
+        const error = new Error('پیش‌فاکتور فاقد مختصات معتبر است.');
+        error.code = 'INVALID_QUOTE';
+        error.statusCode = 400;
+        throw error;
+    }
+
+    const originDelta = haversineMeters(originLat, originLng, quoteCoordinates[0], quoteCoordinates[1]);
+    const destinationDelta = haversineMeters(destLat, destLng, quoteCoordinates[2], quoteCoordinates[3]);
+    if (originDelta > QUOTE_COORD_TOLERANCE_METERS || destinationDelta > QUOTE_COORD_TOLERANCE_METERS) {
+        const error = new Error('مختصات درخواست با Quote همخوانی ندارد.');
+        error.code = 'INVALID_QUOTE';
+        error.statusCode = 400;
+        throw error;
+    }
 }
 
 class CreateTripUseCase {
@@ -76,31 +102,40 @@ class CreateTripUseCase {
             throw error;
         }
 
-        // (P6-2) گارد Quote ضد-دستکاری: قیمت فقط از Quote سرور خوانده میشود.
+        const coordinates = [originLat, originLng, destLat, destLng].map(Number);
+        if (coordinates.some((value) => !Number.isFinite(value))
+            || coordinates[0] < -90 || coordinates[0] > 90
+            || coordinates[2] < -90 || coordinates[2] > 90
+            || coordinates[1] < -180 || coordinates[1] > 180
+            || coordinates[3] < -180 || coordinates[3] > 180) {
+            const error = new Error('مختصات مبدأ و مقصد معتبر نیستند.');
+            error.code = 'TRIP_COORDINATES_INVALID';
+            error.statusCode = 400;
+            throw error;
+        }
+
+        // قیمت فقط از پیش‌فاکتور ذخیره‌شده در سرور خوانده می‌شود.
         let quoteFare = null;
+        let fareQuote = null;
         if (this.fareQuoteStore) {
-            const quote = await this.fareQuoteStore.get(quoteId);
-            if (!quote) {
+            fareQuote = await this.fareQuoteStore.get(quoteId);
+            if (!fareQuote) {
                 const error = new Error('قیمت منقضی شده است، لطفاً دوباره تلاش کنید.');
                 error.code = 'QUOTE_EXPIRED';
                 error.statusCode = 410;
                 throw error;
             }
-            if (
-                Number.isFinite(originLat) && Number.isFinite(originLng) &&
-                Number.isFinite(destLat) && Number.isFinite(destLng) &&
-                Number.isFinite(quote.originLat)
-            ) {
-                const oDelta = haversineMeters(originLat, originLng, quote.originLat, quote.originLng);
-                const dDelta = haversineMeters(destLat, destLng, quote.destLat, quote.destLng);
-                if (oDelta > QUOTE_COORD_TOLERANCE_METERS || dDelta > QUOTE_COORD_TOLERANCE_METERS) {
-                    const error = new Error('مختصات درخواست با Quote همخوانی ندارد.');
-                    error.code = 'INVALID_QUOTE';
-                    error.statusCode = 400;
-                    throw error;
-                }
+            assertQuoteMatchesInput(fareQuote, {
+                originLat: coordinates[0], originLng: coordinates[1],
+                destLat: coordinates[2], destLng: coordinates[3], serviceType,
+            });
+            quoteFare = Number(fareQuote.estimatedFare);
+            if (!Number.isFinite(quoteFare) || quoteFare <= 0) {
+                const error = new Error('مبلغ پیش‌فاکتور معتبر نیست.');
+                error.code = 'INVALID_QUOTE';
+                error.statusCode = 400;
+                throw error;
             }
-            quoteFare = Number(quote.estimatedFare) || null;
         }
 
         const db = this.tripRepository.db;
@@ -108,13 +143,55 @@ class CreateTripUseCase {
         try {
             await client.query('BEGIN');
 
-            // الف) مصرف Quote (با قفل همزمانی) در همان تراکنش جاری
+            // مصرف یک‌باره پیش‌فاکتور: Quote مختصات‌دار از Redis و Quote قدیمی از SQL.
             const tripReferenceId = referenceId || `trip:${quoteId}`;
-            const consumed = await this.pricingRepository.consumeQuote(
-                quoteId,
-                tripReferenceId,
-                client, // join the outer transaction
-            );
+            let quoteStatus = 'CONSUMED';
+            if (this.fareQuoteStore) {
+                if (typeof this.fareQuoteStore.consume !== 'function') {
+                    const error = new Error('مصرف اتمیک پیش‌فاکتور در دسترس نیست.');
+                    error.code = 'FARE_QUOTE_CONSUME_UNAVAILABLE';
+                    error.statusCode = 503;
+                    throw error;
+                }
+                // The matching SQL quote row is required by trips.quote_id FK and
+                // is consumed in this same PostgreSQL transaction for audit integrity.
+                const consumedSqlQuote = await this.pricingRepository.consumeQuote(quoteId, tripReferenceId, client);
+                quoteStatus = consumedSqlQuote.status || 'CONSUMED';
+
+                // PostgreSQL is the single source of truth for one-time consumption.
+                // Do not delete the Redis cache inside this transaction: Redis cannot
+                // roll back if trip persistence fails after the cache entry is removed.
+                const sqlFare = Number(consumedSqlQuote.customer_final_amount);
+                if (!Number.isFinite(sqlFare) || sqlFare <= 0) {
+                    const error = new Error('مبلغ پیش‌فاکتور معتبر نیست.');
+                    error.code = 'INVALID_QUOTE';
+                    error.statusCode = 400;
+                    throw error;
+                }
+                // The coordinate-bound cache and SQL audit row are created together;
+                // reject inconsistent records rather than silently charging a different fare.
+                if (Math.abs(sqlFare - quoteFare) > 0.000001) {
+                    const error = new Error('اطلاعات قیمت پیش‌فاکتور با رکورد مالی مطابقت ندارد.');
+                    error.code = 'INVALID_QUOTE';
+                    error.statusCode = 400;
+                    throw error;
+                }
+                quoteFare = sqlFare;
+            } else {
+                const consumed = await this.pricingRepository.consumeQuote(
+                    quoteId,
+                    tripReferenceId,
+                    client,
+                );
+                quoteStatus = consumed.status || 'CONSUMED';
+                quoteFare = Number(consumed.customer_final_amount);
+                if (!Number.isFinite(quoteFare) || quoteFare <= 0) {
+                    const error = new Error('مبلغ پیش‌فاکتور معتبر نیست.');
+                    error.code = 'INVALID_QUOTE';
+                    error.statusCode = 400;
+                    throw error;
+                }
+            }
 
             // ب) ساخت انتیتی غنی Trip — قیمت فقط از Quote سرور (P6-2)
             const trip = new Trip({
@@ -122,8 +199,8 @@ class CreateTripUseCase {
                 quoteId,
                 status: TripStatus.REQUESTED,
                 serviceType,
-                origin: { lat: originLat, lng: originLng },
-                destination: { lat: destLat, lng: destLng },
+                origin: { lat: coordinates[0], lng: coordinates[1] },
+                destination: { lat: coordinates[2], lng: coordinates[3] },
                 originAddress,
                 destinationAddress,
                 paymentMethod,
@@ -148,19 +225,44 @@ class CreateTripUseCase {
                 client,
             );
 
+            // Persist dispatch trigger atomically with trip creation so a crash
+            // after COMMIT cannot silently leave the trip undispatched.
+            if (this.tripRepository.outboxRepository) {
+                await this.tripRepository.outboxRepository.insert({
+                    aggregateId: String(savedTrip.id),
+                    eventType: TripDomainEvents.TripCreated,
+                    payload: {
+                        tripId: String(savedTrip.id),
+                        passengerId,
+                        quoteId,
+                        serviceType,
+                        origin: { lat: coordinates[0], lng: coordinates[1] },
+                        destination: { lat: coordinates[2], lng: coordinates[3] },
+                    },
+                }, client);
+            }
+
             await client.query('COMMIT');
 
-            // هـ) انتشار رویدادهای دامنه (پس از Commit — subscribe امن)
-            this.emitEvent(TripDomainEvents.TripCreated, {
-                tripId: savedTrip.id,
-                passengerId,
-                quoteId,
-                serviceType,
-            });
-            this.emitEvent(TripDomainEvents.DriverSearchingStarted, {
-                tripId: savedTrip.id,
-                serviceType,
-            });
+            // هـ) انتشار درون‌فرآیندی پس از Commit. اگر listener خطا دهد،
+            // نباید پاسخ ساخت سفر به‌اشتباه شکست بخورد؛ رویداد TripCreated در
+            // Outbox ثبت شده و Relay می‌تواند آن را دوباره منتشر کند.
+            try {
+                this.emitEvent(TripDomainEvents.TripCreated, {
+                    tripId: savedTrip.id,
+                    passengerId,
+                    quoteId,
+                    serviceType,
+                    origin: { lat: coordinates[0], lng: coordinates[1] },
+                    destination: { lat: coordinates[2], lng: coordinates[3] },
+                });
+                this.emitEvent(TripDomainEvents.DriverSearchingStarted, {
+                    tripId: savedTrip.id,
+                    serviceType,
+                });
+            } catch (eventError) {
+                console.error('[CreateTripUseCase] post-commit event emit failed; Outbox will retry:', eventError.message);
+            }
 
             return {
                 tripId: savedTrip.id,
@@ -169,7 +271,7 @@ class CreateTripUseCase {
                 rideId: savedTrip.id,
                 status: savedTrip.status,
                 quoteId: savedTrip.quote_id,
-                quoteStatus: consumed.status,
+                quoteStatus,
                 serviceType: savedTrip.service_type,
                 passengerId: savedTrip.passenger_id,
                 driverId: savedTrip.driver_id,

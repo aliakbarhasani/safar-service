@@ -19,6 +19,7 @@ const PermissionRepository = require('../../infrastructure/repositories/Permissi
 const UserRepository = require('../../infrastructure/repositories/UserRepository');
 const AuthorizationService = require('../../domain/services/AuthorizationService');
 const PermissionUseCases = require('../../application/use-cases/PermissionUseCases');
+const SessionRepository = require('../../../13-auth-management/infrastructure/repositories/SessionRepository');
 
 // --- بارگذاری یک‌باره کلید عمومی RS256 (منبع: 00-infrastructure/keys) ---
 // SECURITY: No fallback to HS256 or default secret. RS256 with valid public key is mandatory.
@@ -30,19 +31,20 @@ try {
 }
 
 // --- نمونه‌های اشتراکی (Dependency Injection - DIP) ---
-// Pool با پیکربندی صریح از env (سازگار با هر دو قالب PG_* و DB_*)
 const rbacPool = new Pool({
   host: process.env.PG_HOST || process.env.DB_HOST || '127.0.0.1',
   port: Number(process.env.PG_PORT || process.env.DB_PORT || 5432),
   database: process.env.PG_DATABASE || process.env.DB_NAME || 'safar_service',
-  user: process.env.PG_USER || process.env.DB_USER || 'postgres',
-  password: process.env.PG_PASSWORD || process.env.DB_PASSWORD,
+  user: process.env.PG_USER || process.env.DB_USER || (process.env.NODE_ENV === 'production' ? undefined : 'postgres'),
+  password: process.env.PG_PASSWORD || process.env.DB_PASSWORD || (process.env.NODE_ENV === 'production' ? undefined : 'postgres'),
 });
 const useCases = new PermissionUseCases({
   permissionRepository: new PermissionRepository(rbacPool),
   userRepository: new UserRepository(rbacPool),
   authorizationService: new AuthorizationService(),
 });
+
+const sessionRepository = new SessionRepository();
 
 function extractToken(req) {
   const authHeader = req.headers.authorization;
@@ -51,22 +53,49 @@ function extractToken(req) {
   return cookies.access_token || null;
 }
 
-/** احراز هویت: توکن معتبر → req.user */
-function authenticate(req, res, next) {
+/** احراز هویت: فقط Access Token معتبر → req.user */
+async function authenticate(req, res, next) {
   const token = extractToken(req);
   if (!token) {
     return res.status(401).json({ success: false, status_code: 401, message: 'No token provided.' });
   }
-  // SECURITY: Only RS256 with a valid public key is accepted.
-  // No fallback to HS256, no default secret. If the public key is missing or
-  // the token is not a valid RS256 token, the request is rejected immediately.
   if (!PUBLIC_KEY) {
     return res.status(500).json({ success: false, status_code: 500, message: 'Authentication service unavailable: public key not loaded.' });
   }
   try {
-    req.user = jwt.verify(token, PUBLIC_KEY, { algorithms: ['RS256'] });
+    const payload = jwt.verify(token, PUBLIC_KEY, { algorithms: ['RS256'] });
+    // SECURITY: RBAC endpoints must never accept a refresh/non-access token.
+    if (!payload || payload.type !== 'access') {
+      return res.status(401).json({ success: false, status_code: 401, message: 'Invalid or unsupported token type.' });
+    }
+    // SECURITY: every real access token must remain bound to an active server-side session.
+    // This makes logout/revocation effective immediately instead of waiting for JWT expiry.
+    if (!payload.jti || !payload.userId) {
+      return res.status(401).json({ success: false, status_code: 401, message: 'Invalid access token session binding.' });
+    }
+    const sessionId = await sessionRepository.findActiveByAccessTokenJti(payload.jti);
+    if (!sessionId) {
+      return res.status(401).json({ success: false, status_code: 401, message: 'Session has been revoked or is no longer active.' });
+    }
+
+    // SECURITY: status and role are read from the current user record.
+    // Never trust a stale role embedded in an access token after an admin changes it.
+    const currentUser = await useCases.userRepository.findById(payload.userId);
+    if (!currentUser || currentUser.status !== 'active') {
+      return res.status(401).json({ success: false, status_code: 401, message: 'User is inactive or no longer exists.' });
+    }
+
+    req.user = {
+      ...payload,
+      phoneNumber: currentUser.phone_number || payload.phoneNumber,
+      role: currentUser.role,
+    };
     return next();
-  } catch {
+  } catch (error) {
+    // Database/session-store failures must fail closed rather than accepting a stale JWT.
+    if (error && /database|postgres|connection|timeout|connect/i.test(String(error.message || ''))) {
+      return res.status(503).json({ success: false, status_code: 503, message: 'Authentication session store is temporarily unavailable.' });
+    }
     return res.status(401).json({ success: false, status_code: 401, message: 'Invalid or expired token.' });
   }
 }
@@ -82,7 +111,6 @@ function authorize(...requirements) {
       return res.status(401).json({ success: false, status_code: 401, message: 'Authentication required.' });
     }
     try {
-      // نقش مؤثر = نقش داخل توکن + نقش‌های داینامیک منتسب در user_roles
       const userId = req.user.userId || req.user.id || req.user.sub || null;
       let effectiveRoles = req.user.role ? [req.user.role] : [];
       if (userId) {
@@ -96,9 +124,15 @@ function authorize(...requirements) {
       for (const req_ of requirements) {
         const isPermission = /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/.test(req_);
         if (isPermission) {
-          const allowed = effectiveRoles.some((role) => (map[role] || []).includes(req_));
+          const allowed = effectiveRoles.some((role) =>
+            useCases.authorizationService.isAllowed({
+              role,
+              permission: req_,
+              rolePermissions: map[role] || [],
+            }),
+          );
           if (allowed) return next();
-        } else if (effectiveRoles.some((role) => useCases.authorizationService.isAdminRole(role) || role === req_)) {
+        } else if (effectiveRoles.some((role) => role === req_)) {
           return next();
         }
       }

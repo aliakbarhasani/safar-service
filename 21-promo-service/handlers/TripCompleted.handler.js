@@ -3,25 +3,10 @@
 /**
  * TripCompleted.handler.js - Promo Service (P10-2)
  *
- * به رویداد پایان سفر (`TripCompleted`) گوش می‌دهد. اگر سفر از یک کد تخفیف
- * استفاده کرده باشد:
- *   1) یک رکورد در جدول `promo_usages` ثبت می‌کند (ردیابی مصرف هر کاربر).
- *   2) `current_uses` کد را به‌صورت اتمیک یک واحد افزایش می‌دهد
- *      (`UPDATE ... SET current_uses = current_uses + 1`).
- *
- * برای جلوگیری از خطای عدم-اتمیسیته (race) میان ثبت مصرف و افزایش شمارنده،
- * هر دو عملیات داخل یک تراکنش PostgreSQL اجرا می‌شوند.
+ * Consumes a promo only after a completed trip. PostgreSQL row locking keeps
+ * global and per-user limits correct under concurrent completion events.
  */
-
 class TripCompletedHandler {
-  /**
-   * @param {Object} deps
-   * @param {PromoCode} deps.promoCodeModel   - مدل دسترسی promo_codes
-   * @param {PromoUsage} deps.promoUsageModel - مدل دسترسی promo_usages
-   * @param {Object} [deps.pool]              - پول اتصال PG برای تراکنش (اختیاری)
-   * @param {Object} [deps.eventBus]          - EventBus اختیاری برای clean-up در تست
-   * @param {string} [deps.eventName]         - نام رویداد موردنظر (پیش‌فرض TripCompleted)
-   */
   constructor({ promoCodeModel, promoUsageModel, pool = null, eventBus = null, eventName = 'TripCompleted' }) {
     this.promoCodeModel = promoCodeModel;
     this.promoUsageModel = promoUsageModel;
@@ -29,76 +14,158 @@ class TripCompletedHandler {
     this.eventBus = eventBus;
     this.eventName = eventName;
     this._subscribed = false;
+    this._boundOnTripCompleted = (payload) => {
+      const eventData = payload && payload.data && payload.event
+        ? payload.data
+        : (payload || {});
+      return this.handle(eventData).catch((err) => {
+        const logger = this.eventBus && this.eventBus.logger;
+        if (logger && typeof logger.error === 'function') {
+          logger.error('TripCompletedHandler failed', err);
+        } else {
+          console.warn(`[promo] TripCompletedHandler failed: ${err.message}`);
+        }
+        return {
+          processed: false,
+          consumed: false,
+          reason: err.code || 'promo_usage_failed',
+          message: err.message,
+        };
+      });
+    };
+  }
+
+  _error(message, code) {
+    const error = new Error(message);
+    error.code = code;
+    return error;
   }
 
   /**
-   * منطق مصرف کد تخفیف در پایان سفر.
-   * @param {Object} data پیلود رویداد (سفر تکمیل‌شده)
+   * Records promo use exactly once per trip. Replays are accepted only when
+   * their user and code match the original usage. Any failed limit check rolls
+   * back the usage insert and counter update together.
    */
   async handle({ tripId, passengerId, promoCode }) {
-    if (!promoCode) return { consumed: false }; // سفر بدون کد تخفیف
+    if (!promoCode) return { consumed: false };
     if (!tripId || !passengerId) {
-      throw new Error('TripCompleted payload must include tripId and passengerId');
+      throw this._error('TripCompleted payload must include tripId and passengerId', 'PROMO_USAGE_INVALID_PAYLOAD');
+    }
+    if (!this.pool || typeof this.pool.connect !== 'function') {
+      throw this._error('Promo usage requires a PostgreSQL transaction-capable pool', 'PROMO_USAGE_TRANSACTION_UNAVAILABLE');
     }
 
-    // برای اتمیسیته کامل، هر دو عملیات داخل یک تراکنش اجرا می‌شوند.
-    // اگر pool تزریق نشده بود، عملیاتِ جداگانه (بدون تراکنش) اجرا می‌شوند.
-    const runInTx = async (pool, fn) => {
-      const client = await pool.connect();
-      try {
-        await client.query('BEGIN');
-        const result = await fn(client);
-        await client.query('COMMIT');
-        return result;
-      } catch (err) {
-        try { await client.query('ROLLBACK'); } catch (_) { /* ignore */ }
-        throw err;
-      } finally {
-        client.release();
-      }
-    };
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
 
-    const execute = async (executor) => {
-      // ثبت مصرف
-      await executor.query(
-        'INSERT INTO promo_usages (user_id, promo_code, trip_id) VALUES ($1, $2, $3)',
-        [passengerId, promoCode, tripId]
+      // Fast path for normal event replays. Concurrent first deliveries are
+      // still protected by the unique trip_id index and conflict reconciliation below.
+      const prior = await client.query(
+        'SELECT user_id, promo_code FROM promo_usages WHERE trip_id = $1 FOR UPDATE',
+        [tripId]
       );
-      // افزایش اتمیک شمارنده کل کد
-      await executor.query(
-        'UPDATE promo_codes SET current_uses = current_uses + 1, updated_at = NOW() WHERE code = $1',
+      const previousUsage = prior.rows && prior.rows[0];
+      if (previousUsage) {
+        if (String(previousUsage.user_id) !== String(passengerId) || previousUsage.promo_code !== promoCode) {
+          throw this._error('Trip promo usage already exists with a different user or promo code', 'PROMO_USAGE_IDEMPOTENCY_CONFLICT');
+        }
+        await client.query('COMMIT');
+        return { consumed: false, duplicate: true, tripId, promoCode, userId: passengerId };
+      }
+
+      // Serialize all usage of this promo code before checking shared limits.
+      const promoResult = await client.query(
+        'SELECT code, is_active, expires_at, max_uses_per_user, global_max_uses, current_uses ' +
+        'FROM promo_codes WHERE code = $1 FOR UPDATE',
         [promoCode]
       );
-    };
+      const promo = promoResult.rows && promoResult.rows[0];
+      if (!promo) throw this._error('Promo code was not found while recording usage', 'PROMO_CODE_NOT_FOUND');
 
-    if (this.pool && this.pool.connect) {
-      await runInTx(this.pool, execute);
-    } else {
-      await execute(this.promoCodeModel.pool || { query: () => { throw new Error('no pool'); } });
+      // A concurrent delivery for the same trip may have committed while this
+      // transaction waited for the promo row lock. Re-check before limits so a
+      // legitimate duplicate is not misclassified as a user/global limit error.
+      const afterLock = await client.query(
+        'SELECT user_id, promo_code FROM promo_usages WHERE trip_id = $1 FOR UPDATE',
+        [tripId]
+      );
+      const committedUsage = afterLock.rows && afterLock.rows[0];
+      if (committedUsage) {
+        if (String(committedUsage.user_id) !== String(passengerId) || committedUsage.promo_code !== promoCode) {
+          throw this._error('Trip promo usage already exists with a different user or promo code', 'PROMO_USAGE_IDEMPOTENCY_CONFLICT');
+        }
+        await client.query('COMMIT');
+        return { consumed: false, duplicate: true, tripId, promoCode, userId: passengerId };
+      }
+
+      if (!promo.is_active) throw this._error('Promo code is inactive', 'PROMO_CODE_INACTIVE');
+      if (promo.expires_at && new Date(promo.expires_at).getTime() <= Date.now()) {
+        throw this._error('Promo code has expired', 'PROMO_CODE_EXPIRED');
+      }
+      const globalMax = Number(promo.global_max_uses);
+      const currentUses = Number(promo.current_uses);
+      if (globalMax > 0 && currentUses >= globalMax) {
+        throw this._error('Promo code global usage limit reached', 'PROMO_GLOBAL_LIMIT_REACHED');
+      }
+
+      // The current trip has not been inserted yet. Count prior usages including
+      // legacy rows without trip_id; the promo row lock serializes same-code uses.
+      const usageCountResult = await client.query(
+        'SELECT COUNT(*)::int AS usage_count FROM promo_usages ' +
+        'WHERE user_id = $1 AND promo_code = $2',
+        [passengerId, promoCode]
+      );
+      const userUsageCount = Number(usageCountResult.rows && usageCountResult.rows[0] && usageCountResult.rows[0].usage_count || 0);
+      const maxPerUser = Number(promo.max_uses_per_user);
+      if (userUsageCount >= maxPerUser) {
+        throw this._error('User promo usage limit reached', 'PROMO_USER_LIMIT_REACHED');
+      }
+
+      const inserted = await client.query(
+        'INSERT INTO promo_usages (user_id, promo_code, trip_id) VALUES ($1, $2, $3) ' +
+        'ON CONFLICT (trip_id) WHERE trip_id IS NOT NULL DO NOTHING RETURNING id',
+        [passengerId, promoCode, tripId]
+      );
+
+      if (!inserted.rows || inserted.rows.length === 0) {
+        // Another delivery may have won the unique-index race. Verify the exact
+        // persisted tuple before treating the event as an idempotent replay.
+        const existing = await client.query(
+          'SELECT user_id, promo_code FROM promo_usages WHERE trip_id = $1 FOR UPDATE',
+          [tripId]
+        );
+        const usage = existing.rows && existing.rows[0];
+        if (!usage) throw this._error('Promo usage conflict could not be reconciled', 'PROMO_USAGE_IDEMPOTENCY_STATE_INVALID');
+        if (String(usage.user_id) !== String(passengerId) || usage.promo_code !== promoCode) {
+          throw this._error('Trip promo usage already exists with a different user or promo code', 'PROMO_USAGE_IDEMPOTENCY_CONFLICT');
+        }
+        await client.query('COMMIT');
+        return { consumed: false, duplicate: true, tripId, promoCode, userId: passengerId };
+      }
+
+      const updated = await client.query(
+        'UPDATE promo_codes SET current_uses = current_uses + 1, updated_at = NOW() ' +
+        'WHERE code = $1 RETURNING code',
+        [promoCode]
+      );
+      if (!updated.rows || updated.rows.length === 0) {
+        throw this._error('Promo code disappeared while recording usage', 'PROMO_CODE_NOT_FOUND');
+      }
+
+      await client.query('COMMIT');
+      return { consumed: true, tripId, promoCode, userId: passengerId };
+    } catch (error) {
+      try { await client.query('ROLLBACK'); } catch (_) { /* preserve original error */ }
+      throw error;
+    } finally {
+      client.release();
     }
-
-    return { consumed: true, tripId, promoCode, userId: passengerId };
   }
 
-  /**
-   * اشتراک در EventBus مرکزی (در صورت فراهم‌شدن).
-   */
   subscribe() {
     if (!this.eventBus || !this.eventBus.on || this._subscribed) return;
-    this.eventBus.on(this.eventName, (payload) => {
-      try {
-        this.handle(payload || {}).catch((err) => {
-          // خطای هندلر نباید به تولیدکننده رویداد منتقل شود
-          if (this.eventBus && this.eventBus.logger) {
-            this.eventBus.logger.error('TripCompletedHandler failed', err);
-          } else {
-            console.warn(`[promo] TripCompletedHandler failed: ${err.message}`);
-          }
-        });
-      } catch (err) {
-        console.warn(`[promo] TripCompletedHandler async error: ${err.message}`);
-      }
-    });
+    this.eventBus.on(this.eventName, this._boundOnTripCompleted);
     this._subscribed = true;
   }
 }

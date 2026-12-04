@@ -12,8 +12,8 @@ class SessionRepository {
         host: process.env.PG_HOST || '127.0.0.1',
         port: parseInt(process.env.PG_PORT, 10) || 5432,
         database: process.env.PG_DATABASE || 'safar_service',
-        user: process.env.PG_USER || 'postgres',
-        password: process.env.PG_PASSWORD || 'postgres',
+        user: process.env.PG_USER || (process.env.NODE_ENV === 'production' ? undefined : 'postgres'),
+        password: process.env.PG_PASSWORD || (process.env.NODE_ENV === 'production' ? undefined : 'postgres'),
         max: 5,
         idleTimeoutMillis: 30000,
         connectionTimeoutMillis: 5000,
@@ -111,7 +111,7 @@ class SessionRepository {
 
   /**
    * بررسی فعال بودن نشست بر اساس jti توکن دسترسی.
-   * در نبود دیتابیس null برمی‌گرداند (تماس‌دهنده باید fail-open باشد).
+   * در نبود دیتابیس null برمی‌گرداند (تماس‌دهنده باید fail-closed باشد).
    */
   async findActiveByAccessTokenJti(jti) {
     const dbReady = await this._isDBReady();
@@ -125,16 +125,26 @@ class SessionRepository {
     return result.rows.length > 0 ? result.rows[0].id : null;
   }
 
-  async rotateRefreshToken(sessionId, newRefreshToken, newAccessTokenJti) {
+  async rotateRefreshToken(sessionId, currentRefreshToken, newRefreshToken, newAccessTokenJti, role) {
     const dbReady = await this._isDBReady();
     if (!dbReady) throw new Error('Database not available');
 
-    await this.pool.query(
+    const result = await this.pool.query(
       `UPDATE user_sessions
-       SET token = $1, refresh_token = $2, updated_at = NOW()
-       WHERE id = $3`,
-      [newAccessTokenJti, newRefreshToken, sessionId]
+       SET token = $1, refresh_token = $2, role = $5, updated_at = NOW()
+       WHERE id = $3
+         AND refresh_token = $4
+         AND is_active = TRUE
+         AND expires_at > NOW()
+       RETURNING id`,
+      [newAccessTokenJti, newRefreshToken, sessionId, currentRefreshToken, role]
     );
+
+    if (result.rows.length === 0) {
+      throw new Error('Refresh token rotation failed: token is no longer active');
+    }
+
+    return result.rows[0].id;
   }
 
   close() {

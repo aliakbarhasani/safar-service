@@ -1,10 +1,14 @@
+'use strict';
+
 /**
- * Migration Runner for V1_0__create_pricing_tables.sql
- * 
- * Usage: node run-migration.js
- * 
- * This script reads the SQL migration file and executes it against
- * the PostgreSQL database configured in the project's server.config.js
+ * Deprecated standalone migration entry point.
+ *
+ * This script previously executed V1_0__create_pricing_tables.sql directly,
+ * bypassing the canonical runner's schema_migrations ledger, checksum checks,
+ * ordered-history validation, and advisory lock.
+ *
+ * Use `npm run db:migrate` instead. It includes this SQL file in the ordered
+ * migration manifest and applies it only after the normal safety checks.
  */
 
 const fs = require('fs');
@@ -68,4 +72,8 @@ async function runMigration() {
   }
 }
 
-runMigration();
+if (require.main === module) {
+  main();
+}
+
+module.exports = { main };

@@ -70,7 +70,7 @@ class PricingRepository {
 
             // ۱. واکشی رکورد با قفل ردیف برای جلوگیری از مصرف همزمان (Race Condition)
             const selectQuery = `
-                SELECT id, status, expires_at, reference_id
+                SELECT id, status, expires_at, reference_id, customer_final_amount
                 FROM quotes
                 WHERE id = $1
                 FOR UPDATE
@@ -101,7 +101,7 @@ class PricingRepository {
                     consumed_at = NOW(),
                     reference_id = COALESCE($2, reference_id)
                 WHERE id = $1
-                RETURNING id, status, reference_id, consumed_at
+                RETURNING id, status, reference_id, consumed_at, customer_final_amount
             `;
             const updateResult = await client.query(updateQuery, [quoteId, referenceId]);
             const consumedQuote = updateResult.rows[0];
@@ -137,6 +137,88 @@ class PricingRepository {
         }
     }
 
+    /**
+     * Persist a coordinate-bound quote created by the mobility fare estimator.
+     * The explicit ID is shared with FareQuoteStore so trips.quote_id retains
+     * its foreign-key integrity and the SQL quote can be consumed transactionally.
+     */
+    async saveFareQuote({
+        quoteId,
+        serviceType,
+        estimatedFare,
+        currencyCode = 'IRT',
+        expiresAt,
+        inputSnapshot = {},
+        calculationSnapshot = {},
+    } = {}) {
+        const amount = Number(estimatedFare);
+        if (!quoteId || !serviceType || !Number.isFinite(amount) || amount <= 0 || !expiresAt) {
+            const error = new Error('saveFareQuote requires quoteId, serviceType, positive amount, and expiresAt.');
+            error.code = 'FARE_QUOTE_VALIDATION';
+            error.statusCode = 400;
+            throw error;
+        }
+
+        const config = await this.getActiveConfig(serviceType);
+        const client = await this.db.connect();
+        try {
+            await client.query('BEGIN');
+            await client.query(
+                `INSERT INTO quotes (
+                    id, reference_id, pricing_config_id, service_type, currency_code,
+                    gross_amount, final_amount, discount_amount, tax_amount, commission_amount,
+                    provider_amount, customer_final_amount, status,
+                    input_snapshot, calculation_snapshot, expires_at
+                ) VALUES (
+                    $1, $2, $3, $4, $5,
+                    $6, $6, 0, 0, 0,
+                    $6, $6, 'CREATED',
+                    $7::jsonb, $8::jsonb, $9
+                )`,
+                [
+                    quoteId,
+                    `fare-quote:${quoteId}`,
+                    config.id,
+                    serviceType,
+                    currencyCode,
+                    amount,
+                    JSON.stringify(inputSnapshot),
+                    JSON.stringify(calculationSnapshot),
+                    expiresAt,
+                ],
+            );
+            await client.query(
+                `INSERT INTO pricing_audit_logs (
+                    quote_id, action_type, rule_snapshot, calculation_steps
+                ) VALUES ($1, 'QUOTE_GENERATED', $2::jsonb, $3::jsonb)`,
+                [
+                    quoteId,
+                    JSON.stringify({ source: 'mobility-fare-estimator', serviceType }),
+                    JSON.stringify(calculationSnapshot),
+                ],
+            );
+            await client.query('COMMIT');
+            return quoteId;
+        } catch (error) {
+            try { await client.query('ROLLBACK'); } catch (_) { /* preserve original error */ }
+            throw error;
+        } finally {
+            client.release();
+        }
+    }
+
+    /** Expire an unpublished SQL quote only while it remains unconsumed. */
+    async expireUnpublishedFareQuote(quoteId) {
+        if (!quoteId) return false;
+        const result = await this.db.query(
+            `UPDATE quotes SET status = 'EXPIRED', updated_at = NOW()
+             WHERE id = $1 AND status = 'CREATED' AND consumed_at IS NULL
+             RETURNING id`,
+            [quoteId],
+        );
+        return Boolean(result.rows && result.rows.length > 0);
+    }
+
     async saveQuoteAndAudit(quoteEntity) {
         const client = await this.db.connect();
         try {
@@ -148,13 +230,13 @@ class PricingRepository {
             const quoteQuery = `
                 INSERT INTO quotes (
                     id, reference_id, pricing_config_id, service_type, currency_code,
-                    gross_amount, discount_amount, tax_amount, commission_amount,
+                    gross_amount, final_amount, discount_amount, tax_amount, commission_amount,
                     provider_amount, customer_final_amount, status,
                     input_snapshot, calculation_snapshot, expires_at
                 ) VALUES (
-                    gen_random_uuid(), $1, $2, $3, $4, 
-                    $5, $6, $7, $8, 
-                    $9, $10, $11, 
+                    gen_random_uuid(), $1, $2, $3, $4,
+                    $5, $10, $6, $7, $8,
+                    $9, $10, $11,
                     $12, $13, $14
                 ) RETURNING id
             `;

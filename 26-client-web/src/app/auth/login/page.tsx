@@ -15,14 +15,8 @@ export default function LoginPage() {
   const [error, setError] = useState("");
   const [serverError, setServerError] = useState("");
 
-  // Persian digits to Latin digits for API
-  const toEnglishDigits = (value: string) => {
-    const faDigits = "۰۱۲۳۴۵۶۷۸۹";
-    return value.replace(/[۰-۹]/g, (d) => String(faDigits.indexOf(d)));
-  };
-
   const validatePhone = (phone: string) => {
-    return /^09\d{9}$/.test(phone);
+    return isSupportedMobilePhone(phone);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -30,7 +24,7 @@ export default function LoginPage() {
     setError("");
     setServerError("");
 
-    const normalizedPhone = toEnglishDigits(phoneNumber).trim();
+    const normalizedPhone = normalizeMobilePhone(phoneNumber);
 
     if (!normalizedPhone) {
       setError(config.texts.auth.errors.required);
@@ -59,11 +53,11 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="flex-1 flex items-center justify-center bg-gradient-to-br from-[#1e40af] via-[#1e3a8a] to-[#0f172a] p-4">
+    <div className="flex-1 flex items-center justify-center bg-gradient-to-br from-[#0f766e] via-[#115e59] to-[#0f172a] p-4">
       <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl p-8">
         {/* Logo */}
         <div className="flex justify-center mb-6">
-          <div className="w-16 h-16 rounded-xl bg-gradient-to-br from-[#1e40af] to-[#3b82f6] flex items-center justify-center shadow-lg">
+          <div className="w-16 h-16 rounded-xl bg-gradient-to-br from-[#0f766e] to-[#14b8a6] flex items-center justify-center shadow-lg">
             <svg
               className="w-9 h-9 text-white"
               fill="none"
@@ -95,8 +89,10 @@ export default function LoginPage() {
             value={phoneNumber}
             onChange={(e) => setPhoneNumber(e.target.value)}
             error={error}
-            inputMode="numeric"
-            maxLength={11}
+            inputMode="tel"
+            maxLength={20}
+            dir="ltr"
+            autoComplete="tel"
           />
 
           {serverError && (
@@ -119,7 +115,7 @@ export default function LoginPage() {
           {config.texts.auth.registerLink}{" "}
           <Link
             href="/auth/register"
-            className="text-[#1e40af] font-medium hover:underline"
+            className="text-[#0f766e] font-medium hover:underline"
           >
             {config.texts.auth.registerButton}
           </Link>

@@ -1,0 +1,228 @@
+# گزارش مرکزی پیشرفت پروژه — Safar Service
+
+> این دفتر، گزارش وضعیت و شواهد است. پیش از هر کار، شاخهٔ اصلی، کد، PRها و CI جاری را دوباره بررسی کن؛ وضعیت قدیمی را حقیقت فعلی فرض نکن.
+
+## قانون اجباری جلوگیری از دوباره‌کاری و عقب‌گرد
+- پیش از تغییر، این دفتر، `AI_ENGINEER_PERMANENT_INSTRUCTIONS.md`، سند مادر و کد موجود را بررسی کن.
+- اصلاح سالم و آزموده‌شده را بدون شاهد تازه از خرابی تکرار نکن.
+- هر تغییر باید هدف، علت، معیار پذیرش و آزمون مرتبط داشته باشد.
+- Build سبز به‌تنهایی اثبات کارکرد نیست؛ آزمون اجرا‌نشده را موفق ثبت نکن.
+- تغییرات را در شاخه جداگانه انجام بده؛ در شکست CI علت را بررسی کن و پس از ادغام نیز CI روی `main` را تأیید کن.
+- در پایان هر مرحله، شواهد، فایل‌ها، PR/Commit، نتیجهٔ واقعی و گام بعدی را ثبت کن.
+
+## وضعیت ثبت‌شده در ۲۰۲۶-۱۰-۱۷
+
+### شاخه اصلی
+- آخرین SHA تأییدشده هنگام تهیهٔ این گزارش: `d1991ff419526bd99ed8399892cae04065dd0835`
+- [شاخه main](https://github.com/aliakbarhasani/safar-service/tree/main)
+
+### کارهای تکمیل‌شده و شواهد
+
+**PR #82 — قانون دائمی و دفتر مرکزی پیشرفت**
+- [PR #82](https://github.com/aliakbarhasani/safar-service/pull/82) ادغام‌شده؛ دستورالعمل ضد دوباره‌کاری و `PROJECT_PROGRESS.md` در ریشه مخزن ثبت شدند.
+
+**PR #81 — اعتبارسنجی و نرمال‌سازی شماره تلفن**
+- [PR #81](https://github.com/aliakbarhasani/safar-service/pull/81) ادغام‌شده.
+- اعتبارسنجی OTP، قالب یکسان ایران/افغانستان، محدودسازی درخواست بر اساس شماره استانداردشده و جست‌وجوی حساب‌های قدیمی با قالب‌های قبلی.
+- CI شاخه و پس از ادغام موفق: [Backend](https://github.com/aliakbarhasani/safar-service/actions/runs/38902994946)، [Trip](https://github.com/aliakbarhasani/safar-service/actions/runs/38902994988)، [Backend main](https://github.com/aliakbarhasani/safar-service/actions/runs/38903204194)، [Trip main](https://github.com/aliakbarhasani/safar-service/actions/runs/38903204265).
+
+**PR #83 — آزمون یکپارچه ورود OTP و کوکی HttpOnly**
+- [PR #83](https://github.com/aliakbarhasani/safar-service/pull/83) ادغام‌شده؛ تست قدیمی با قرارداد امن کوکی HttpOnly هماهنگ شد و در CI اجرا می‌شود.
+- CI شاخه و پس از ادغام موفق: [Backend](https://github.com/aliakbarhasani/safar-service/actions/runs/38903641917)، [Trip](https://github.com/aliakbarhasani/safar-service/actions/runs/38903641837)، [Backend main](https://github.com/aliakbarhasani/safar-service/actions/runs/38903857153)، [Trip main](https://github.com/aliakbarhasani/safar-service/actions/runs/38903857183).
+
+**PR #84 — نمایش و تأیید کرایه قبل از ثبت سفر**
+- [PR #84](https://github.com/aliakbarhasani/safar-service/pull/84) ادغام‌شده؛ محاسبهٔ پیش‌فاکتور از ثبت سفر جدا شد، مبلغ قبل از ثبت نمایش داده می‌شود و تغییر مبدأ/مقصد پیش‌فاکتور را باطل می‌کند.
+- CI شاخه و پس از ادغام موفق: [Backend](https://github.com/aliakbarhasani/safar-service/actions/runs/38904809305)، [Trip](https://github.com/aliakbarhasani/safar-service/actions/runs/38904809285)، [Backend main](https://github.com/aliakbarhasani/safar-service/actions/runs/38905058472)، [Trip main](https://github.com/aliakbarhasani/safar-service/actions/runs/38905058347).
+
+**PR #85 — آزمون رگرسیون پیش‌فاکتور**
+- [PR #85](https://github.com/aliakbarhasani/safar-service/pull/85) ادغام‌شده؛ تست ثابت می‌کند پیش‌فاکتور به‌تنهایی سفر نمی‌سازد و ثبت سفر بدون Quote معتبر به API نمی‌رسد.
+- دو اجرای اولیه به‌علت تنظیم Jest و ناسازگاری ESM شکست خوردند؛ علت‌ها اصلاح و اجرای نهایی موفق شد.
+- CI شاخه و پس از ادغام موفق: [Backend](https://github.com/aliakbarhasani/safar-service/actions/runs/38906385482)، [Trip](https://github.com/aliakbarhasani/safar-service/actions/runs/38906385472)، [Backend main](https://github.com/aliakbarhasani/safar-service/actions/runs/38906665820)، [Trip main](https://github.com/aliakbarhasani/safar-service/actions/runs/38906665865).
+
+**PR #86 — آزمون یکپارچهٔ Quote تا ثبت سفر در PostgreSQL**
+- [PR #86](https://github.com/aliakbarhasani/safar-service/pull/86) ادغام‌شده.
+- آزمون یکپارچه خطای واقعی schema را پیدا کرد: ستون قدیمی `quotes.final_amount` اجباری بود ولی مسیر جدید آن را پر نمی‌کرد. هر دو مسیر ذخیرهٔ Quote اصلاح شدند؛ مهاجرت ۰۳۵ قیدهای اجباری ستون‌های صرفاً قدیمی `pricing_audit_logs` را بدون حذف دادهٔ تاریخی برداشت.
+- CI شاخه و پس از ادغام موفق: [Backend](https://github.com/aliakbarhasani/safar-service/actions/runs/38908138832)، [Trip](https://github.com/aliakbarhasani/safar-service/actions/runs/38908139147)، [Backend main](https://github.com/aliakbarhasani/safar-service/actions/runs/38908387230)، [Trip main](https://github.com/aliakbarhasani/safar-service/actions/runs/38908387877).
+
+**PR #87 — آزمون HTTP ایجاد سفر با نشست و مجوز**
+- [PR #87](https://github.com/aliakbarhasani/safar-service/pull/87) ادغام‌شده.
+- با middleware واقعی احراز هویت، مجوز مسافر و `TripRouter` آزموده شد: درخواست ناشناس 401 می‌گیرد، نشست معتبر یک سفر ایجاد می‌کند و بازپخش همان Quote با 409 رد می‌شود.
+- CI شاخه و پس از ادغام موفق: [Backend](https://github.com/aliakbarhasani/safar-service/actions/runs/38909094942)، [Trip](https://github.com/aliakbarhasani/safar-service/actions/runs/38909094732)، [Backend main](https://github.com/aliakbarhasani/safar-service/actions/runs/38909422725)، [Trip main](https://github.com/aliakbarhasani/safar-service/actions/runs/38909422691).
+
+### کار در حال بررسی
+
+**PR #90 — آزمون ایجاد سفر با Redis واقعی**
+- [PR #90](https://github.com/aliakbarhasani/safar-service/pull/90)
+- شاخه: `test/trip-http-real-redis`
+- وضعیت جاری: ادغام‌شده در ۲۰۲۶-۱۰-۱۶؛ Backend CI و Trip Management CI روی main موفق شدند.
+- Redis آزمایشی به `docker-compose.test.yml` افزوده شده و آزمون HTTP از `ioredis` و `FareQuoteStore` واقعی استفاده می‌کند؛ PostgreSQL، نشست و middlewareهای واقعی نیز استفاده می‌شوند.
+- این آزمون هنوز کل API Gateway را با همهٔ سرویس‌های جانبی بالا نمی‌آورد؛ آن بخش همچنان نیازمند بررسی جداگانه است.
+
+## ماتریس وضعیت قابلیت‌ها
+
+| حوزه | وضعیت ثبت‌شده | مدرک یا کار باقی‌مانده |
+|---|---|---|
+| قانون ضد دوباره‌کاری | ادغام‌شده | در تمام مراحل رعایت شود |
+| OTP تا نشست و کوکی HttpOnly | آزمون یکپارچه در CI موفق | تمدید نشست و خروج جداگانه ممیزی شوند |
+| پیش‌فاکتور تا ثبت سفر در PostgreSQL | آزمون یکپارچه و CI پس از ادغام موفق | آزمون HTTP با Redis واقعی نیز پس از ادغام CI موفق داشت |
+| HTTP ایجاد سفر با احراز هویت و مجوز | آزمون یکپارچه و CI پس از ادغام موفق | Gateway کامل با تمام سرویس‌ها هنوز جداگانه تأیید نشده |
+| مسیر واقعی Gateway از برآورد کرایه تا ایجاد سفر | آزمون انتها‌به‌انتها و CI پس از ادغام موفق در PR #92 | پذیرش راننده، شروع/پایان سفر و تسویه هنوز در یک مسیر واقعی واحد آزموده نشده |
+| پذیرش آفر راننده از وضعیت REQUESTED/SEARCHING | آزمون واحد و CI شاخه/پس از ادغام موفق در PR #94 | چرخهٔ واقعی تخصیص تا پایان سفر و اثر مالی هنوز E2E تأیید نشده |
+| مالکیت عملیات رسیدن راننده | مسیر اصلی `ArriveAtPickupUseCase` از قبل مالکیت را داخل تراکنش بررسی می‌کرد؛ کد قدیمی نیز در PR #96 سخت‌سازی شد | آزمون کامل انتها‌به‌انتها همچنان لازم است |
+| زمان شروع و رویدادهای رسیدن/شروع | PR #97؛ آزمون واحد و هر دو CI شاخه موفق | پس از ادغام، CI اصلی باید سبز بماند؛ سپس مسیر کامل E2E اجرا شود |
+| چرخهٔ کامل تا پذیرش راننده و پایان سفر | تأیید کامل نشده | ردیابی dispatch، پذیرش پیشنهاد، رسیدن، شروع، پایان و اثر مالی |
+| سایر ماژول‌ها | ممیزی نشده | طبق سند مادر، بدون حدس‌زدن وضعیت |
+
+## گام بعدی با بالاترین اولویت
+PR #92 مسیر واقعی Gateway را از برآورد کرایه تا ایجاد سفر با PostgreSQL و Redis آزمایش کرد. گام بعدی، آزمون انتها‌به‌انتها و مبتنی بر سرویس واقعی برای تخصیص سفر به راننده، پذیرش پیشنهاد، رسیدن به مبدأ، شروع و پایان سفر و پیامدهای مالی است. تا تأیید این چرخه، کل رزرو یا کل محصول را کامل اعلام نکن.
+
+**قاعده نهایی:** پیشرفت یعنی نتیجهٔ قابل مشاهده و قابل راستی‌آزمایی بدون شکستن رفتارهای سالم قبلی؛ تعداد فایل‌ها، Commitها و PRها معیار پیشرفت نیست.
+
+
+## ثبت اقدام — ۲۰۲۶-۱۰-۱۶: پوشش آزمون واحد migration runner در CI (PR #91)
+
+- مبنای تغییر: `5fe7d726635e5cd5db0171ee4b4c762265d70012`; شاخه کاری: `ci/migration-unit-tests-after-redis-2026-10-16`.
+- شاهد: فایل `00-infrastructure/database/migrations/__tests__/run-all-migrations.test.js` دارای ۲۴ آزمون بود، اما workflow جاری آن را با Jest اجرا نمی‌کرد.
+- تغییر محدود: اجرای آزمون‌های واحد قبل از مهاجرت PostgreSQL؛ منطق runtime و schema تغییر نکرد.
+- وضعیت: PR #91 ادغام شد؛ ۲۴ آزمون واحد و هر دو workflow روی main موفق شدند.
+- شواهد: [PR #91](https://github.com/aliakbarhasani/safar-service/pull/91)، [Backend CI روی شاخه](https://github.com/aliakbarhasani/safar-service/actions/runs/38910862617)، [Trip CI روی شاخه](https://github.com/aliakbarhasani/safar-service/actions/runs/38910862622)، [Backend CI روی main](https://github.com/aliakbarhasani/safar-service/actions/runs/38963391336)، [Trip CI روی main](https://github.com/aliakbarhasani/safar-service/actions/runs/38963391164).
+
+## ثبت اقدام — ۲۰۲۶-۱۰-۱۷: آزمون انتها‌به‌انتهای Gateway واقعی (PR #92)
+
+- مبنای main پس از ادغام: `0b82d47e9df600b88e50d5124cc7c68ed5e2f5aa`.
+- علت: آزمون قبلی TripRouter و middlewareهای واقعی را با Express آزمایشی بررسی می‌کرد، اما خود `01-core-system/server.js` و Gateway واقعی را بالا نمی‌آورد.
+- تغییر: آزمون جدید یک پردازهٔ واقعی Gateway را اجرا می‌کند، از `GET /api/v1/trip/estimate` پیش‌فاکتور می‌گیرد، درخواست ناشناس را با 401 رد می‌کند، با نشست و کوکی HttpOnly سفر می‌سازد و بازپخش همان Quote را با 409 رد می‌کند.
+- وابستگی‌های آزمون: PostgreSQL و Redis واقعیِ مخصوص CI؛ `REQUIRE_TEST_DATABASE=true` مانع سبز شدن کاذب با skip می‌شود.
+- وضعیت: PR #92 ادغام شد؛ آزمون Gateway در CI شاخه و پس از ادغام موفق بود؛ هر دو workflow اصلی روی main پس از ادغام سبز شدند.
+- شواهد: [PR #92](https://github.com/aliakbarhasani/safar-service/pull/92)، [Backend CI شاخه](https://github.com/aliakbarhasani/safar-service/actions/runs/38989255676)، [Trip CI شاخه](https://github.com/aliakbarhasani/safar-service/actions/runs/38989255479)، [Backend CI main](https://github.com/aliakbarhasani/safar-service/actions/runs/38989420405)، [Trip CI main](https://github.com/aliakbarhasani/safar-service/actions/runs/38989420400).
+
+## ثبت اقدام — ۲۰۲۶-۱۰-۱۷: اصلاح پذیرش سفر در وضعیت SEARCHING (PR #94)
+
+- علت: مدل دامنه چرخهٔ `REQUESTED → SEARCHING → ACCEPTED` را پشتیبانی می‌کرد، اما `AcceptTripUseCase` فقط `REQUESTED → ACCEPTED` را می‌پذیرفت؛ در نتیجه سفر دارای آفر معتبر در وضعیت `SEARCHING` قابل پذیرش نبود.
+- تغییر: ماشین حالت کانونی گذار `SEARCHING → ACCEPTED` را می‌شناسد؛ `AcceptTripUseCase` وضعیت جاری را می‌خواند و همان وضعیت را به‌عنوان `expectedState` به به‌روزرسانی اتمیک PostgreSQL می‌دهد. سازگاری با سفرهای قدیمی `REQUESTED` حفظ شده است.
+- آزمون‌ها: گذارهای ماشین حالت، پذیرش از `REQUESTED` و `SEARCHING`، رد سفر پایانی/ناموجود و آزادسازی قفل در شکست. آزمون‌های موجود پذیرش و Outbox نیز در CI اجرا شدند.
+- وضعیت: [PR #94](https://github.com/aliakbarhasani/safar-service/pull/94) ادغام شد؛ هر دو CI شاخه موفق شدند و هر دو CI پس از ادغام روی main نیز موفق شدند.
+- شواهد پس از ادغام: [Backend CI](https://github.com/aliakbarhasani/safar-service/actions/runs/38990181067)، [Trip Management CI](https://github.com/aliakbarhasani/safar-service/actions/runs/38990181070).
+- محدودیت: این اصلاح پذیرش را در سطح ماشین حالت/UseCase آزموده است؛ مسیر واقعی از تخصیص راننده تا پذیرش، رسیدن، شروع، پایان و تسویه هنوز یک آزمون انتها‌به‌انتها واحد ندارد.
+
+## ثبت اقدام — ۲۰۲۶-۱۰-۱۷: سخت‌سازی کد قدیمی ثبت رسیدن راننده (PR #96)
+
+- تغییر: `DriverArrivedUseCase` قدیمی اکنون شناسه راننده را با سفر قفل‌شده تطبیق می‌دهد؛ فقط راننده تخصیص‌یافته یا مدیر ارشد مجاز است.
+- **تصحیح ممیزی:** بررسی مسیر واقعی در `02-api-gateway/api.routes.js` نشان داد Gateway از `ArriveAtPickupUseCase` استفاده می‌کند و این UseCase پیش از PR #96 نیز بررسی مالکیت داشت. بنابراین PR #96 را نباید رفع یک آسیب‌پذیری اثبات‌شده در مسیر اصلی معرفی کرد؛ این تغییر سخت‌سازی کد قدیمی و پوشش رگرسیون بود.
+- وضعیت: PR #96 ادغام شد؛ هر دو CI شاخه موفق شدند. CI اصلی پس از ادغام PR #96 نیز موفق شد.
+- شواهد: [PR #96](https://github.com/aliakbarhasani/safar-service/pull/96)، [Backend CI شاخه](https://github.com/aliakbarhasani/safar-service/actions/runs/38990621511)، [Trip CI شاخه](https://github.com/aliakbarhasani/safar-service/actions/runs/38990621593)، [Backend CI main](https://github.com/aliakbarhasani/safar-service/actions/runs/38990782157)، [Trip CI main](https://github.com/aliakbarhasani/safar-service/actions/runs/38990782120).
+
+## ثبت اقدام — ۲۰۲۶-۱۰-۱۷: ثبت پایدار رویدادهای چرخه و زمان شروع سفر (PR #97)
+
+- علت: `StartTripUseCase` وضعیت `IN_PROGRESS` را ثبت می‌کرد، اما `TripRepository.updateTripStatus` مقدار `started_at` را ذخیره نمی‌کرد. همچنین خطای انتشار زندهٔ رویداد پس از `COMMIT` می‌توانست پاسخ شکست کاذب بدهد، هرچند وضعیت از قبل commit شده بود.
+- تغییر: `started_at` در همان به‌روزرسانی وضعیت ذخیره می‌شود؛ رویدادهای `DriverArrived` و `TripStarted` داخل همان تراکنش به Outbox اضافه می‌شوند؛ انتشار زنده best-effort است و شکست ناشر دیگر نتیجهٔ commit‌شده را به شکست تبدیل نمی‌کند.
+- آزمون‌ها: مالکیت راننده در مسیر اصلی رسیدن، ثبت Outbox در تراکنش، شکست ناشر پس از commit و ذخیرهٔ `started_at`.
+- وضعیت: PR #97 ادغام شد؛ هر دو CI شاخه موفق شدند و CI پس از ادغام روی main نیز موفق شد.
+- شواهد: [PR #97](https://github.com/aliakbarhasani/safar-service/pull/97)، [Backend CI شاخه](https://github.com/aliakbarhasani/safar-service/actions/runs/38991071165)، [Trip CI شاخه](https://github.com/aliakbarhasani/safar-service/actions/runs/38991071198)، [Backend CI main](https://github.com/aliakbarhasani/safar-service/actions/runs/38991243324)، [Trip CI main](https://github.com/aliakbarhasani/safar-service/actions/runs/38991243290).
+
+## وضعیت فعلی
+- آخرین main تأییدشده: `d1991ff419526bd99ed8399892cae04065dd0835`.
+- Gateway واقعی از برآورد کرایه تا ایجاد سفر آزموده شده است.
+- پذیرش آفر از وضعیت‌های `REQUESTED` و `SEARCHING` در آزمون‌های خودکار تأیید شده است.
+- زمان شروع سفر اکنون ذخیره و رویدادهای رسیدن/شروع در Outbox ثبت می‌شوند.
+- چرخهٔ کامل تخصیص راننده تا پایان سفر و اثر مالی هنوز به‌صورت یک مسیر واقعی واحد تأیید نشده است.
+- **یافتهٔ باز:** مستندات کیف پول از بدهی در صورت کمبود موجودی حرف می‌زنند، اما مسیر فعلی `processTripPayment` در صورت کمبود موجودی پرداخت را متوقف می‌کند. باید این تفاوت با قرارداد مالی پروژه روشن و آزموده شود.
+- گام بعدی: گسترش آزمون واقعی Gateway از ایجاد سفر به تخصیص راننده، پذیرش آفر، رسیدن، شروع، پایان و ثبت تراکنش‌های تسویه.
+- پیش از تغییر بعدی، وضعیت فعلی را از مخزن و CI دوباره بررسی کن؛ هیچ آزمون اجرا‌نشده را موفق فرض نکن.
+
+
+## ثبت ممیزی — ۲۰۲۶-۱۰-۱۷: مسیر HTTP درخواست OTP تا ورود
+
+- آخرین `main` که مستقیماً از GitHub بررسی شد: `e6aba0d600bf4b0d833b562a264a64ac396f478e`؛ CI همان Commit موفق بود: [Backend](https://github.com/aliakbarhasani/safar-service/actions/runs/38991606994)، [Trip Management](https://github.com/aliakbarhasani/safar-service/actions/runs/38991607080).
+- کد بررسی‌شده: `AuthRouter.js`, `AuthController.js`, `RequestOtpUseCase.js`, `VerifyOtpUseCase.js`, `PhoneNumber.js`, `OtpRepository.js`, `UserRepository.js`, و `tests/integration/AuthIntegration.test.js`.
+- یافته‌های تأییدشده: هر دو endpoint درخواست و تأیید OTP از محدودسازی مبتنی بر شماره نرمال‌شده استفاده می‌کنند؛ شماره پیش از ذخیره/ارسال OTP استاندارد می‌شود؛ تأیید نیز پیش از جست‌وجوی OTP همان نرمال‌سازی را انجام می‌دهد؛ کوکی دسترسی `HttpOnly` است و توکن در JSON پاسخ ورود قرار نمی‌گیرد؛ قالب‌های قدیمی شماره برای یافتن حساب‌های موجود در نظر گرفته شده‌اند.
+- محدودیت شناخته‌شده: ذخیره‌ساز محدودسازی نرخ درون‌پردازه‌ای است؛ برای استقرار چندنمونه‌ای باید محدودسازی مشترک مانند Redis بررسی و آزموده شود. این مورد در این تغییر دست‌کاری نشده است.
+- شکاف آزمون کشف‌شده: آزمون HTTP قبلی برای درخواست OTP و تأیید، یک قالب شماره می‌فرستاد؛ بنابراین اتصال واقعی قالب بین‌المللی به قالب ملی در یک گردش‌کار HTTP واحد اثبات نمی‌شد.
+- PR #101 این شکاف را با یک تغییر محدود در تست یکپارچه می‌بندد: درخواست با `+98...`، بررسی پاسخ استاندارد `09...` و تأیید همان OTP با قالب ملی. [PR #101](https://github.com/aliakbarhasani/safar-service/pull/101).
+- وضعیت PR #101 هنگام ثبت: باز؛ CI در حال اجراست. **تا سبز شدن هر دو CI ادغام نشود**. پس از ادغام، نتیجهٔ CI روی `main` دوباره ثبت شود.
+
+
+## ثبت ممیزی و پیشرفت — ۲۰۲۶-۱۰-۱۷ (پیگیری بعد از PRهای #101 تا #103)
+
+### نسخهٔ اصلی و شواهد
+- `main` در شروع این پیگیری: `e6aba0d600bf4b0d833b562a264a64ac396f478e`.
+- PR #101 — آزمون HTTP برای درخواست OTP با قالب بین‌المللی و تأیید با قالب ملی؛ ادغام‌شده در `acb82a4f3f3e7c5d867e16f27e175e2f46cf35f4`. هر دو CI روی همان Commit موفق: [Backend](https://github.com/aliakbarhasani/safar-service/actions/runs/39021741862)، [Trip Management](https://github.com/aliakbarhasani/safar-service/actions/runs/39021741901).
+- PR #102 — هم‌راستا کردن تسویهٔ سفر با قرارداد بدهی Migration 030: `debitAllowNegative`، ثبت وضعیت `pending` برای بدهی مسافر و تست دفتر کل/مانده؛ ادغام‌شده در `92e4431bf05791fb9de1636b59ec563de25addc9`. هر دو CI شاخه موفق: [Backend](https://github.com/aliakbarhasani/safar-service/actions/runs/39021868838)، [Trip Management](https://github.com/aliakbarhasani/safar-service/actions/runs/39021868869). CI پس از ادغام روی main: [Backend](https://github.com/aliakbarhasani/safar-service/actions/runs/39022003917) موفق؛ [Trip Management](https://github.com/aliakbarhasani/safar-service/actions/runs/39022003952) موفق.
+- PR #103 — اصلاح شرط SQL زمان پایان و آزمون انتها‌به‌انتها از Gateway واقعی تا پذیرش، رسیدن، شروع، پایان و رویداد Outbox؛ ادغام‌شده در `1f00d29ca89ae5d06058f5201fa97efb7821b017`. هر دو CI شاخه موفق: [Backend](https://github.com/aliakbarhasani/safar-service/actions/runs/39021929946)، [Trip Management](https://github.com/aliakbarhasani/safar-service/actions/runs/39021929956). CI مدیریت سفر پس از ادغام روی main موفق: [Trip Management](https://github.com/aliakbarhasani/safar-service/actions/runs/39022069672). هنگام ثبت این ممیزی، [Backend CI پس از ادغام](https://github.com/aliakbarhasani/safar-service/actions/runs/39022069702) هنوز در حال اجرا بود؛ تا پایان آن، نتیجهٔ Backend پس از ادغام تأییدشده محسوب نشود.
+- PRهای قدیمی #99 و #100 پس از انتقال تغییرات کد/آزمون مفید به PRهای #103 و #102 با توضیح بسته شدند؛ هیچ‌کدام مستقیماً ادغام نشدند.
+
+### وضعیت دقیق پس از این تغییرات
+- چرخهٔ سفر در آزمون Gateway واقعی تا پایان و Outbox پوشش داده شده است؛ این موضوع **به‌تنهایی تسویهٔ واقعی کیف پول را در همان آزمون ثابت نمی‌کند**.
+- مسیر تسویهٔ کیف پول با قرارداد بدهی ثبت‌شده در Migration 030 هماهنگ شده است؛ آزمون‌های شاخه موفق‌اند و CIهای main باید مستقل از CI شاخه ثبت شوند.
+- کد تخفیف هنوز چرخهٔ کامل پایدار quote → رزرو هم‌زمان → ایجاد سفر → مصرف دقیقاً یک‌بار → آزادسازی در لغو/انقضا را ندارد؛ رفتار fail-closed فعلی حفظ شود تا این چرخه با آزمون‌های مالی و هم‌زمانی کامل شود.
+- محدودسازی OTP در حافظهٔ هر پردازه باقی مانده است؛ پیش از استقرار چندنمونه‌ای باید ذخیره‌سازی/محدودسازی مشترک (مثلاً Redis) طراحی و آزموده شود.
+- این مخزن/محصول را «بی‌عیب»، «کامل» یا «آمادهٔ تولید» اعلام نکنید؛ آمادگی انتشار نیازمند آزمون‌های یکپارچهٔ مالی، امنیتی، مهاجرت/بازیابی و استقرار است.
+- پیگیری پس از ثبت: Backend CI پس از ادغام PR #103 نیز موفق شد: [Backend main](https://github.com/aliakbarhasani/safar-service/actions/runs/39022069702). بنابراین هر دو workflow اصلی پس از PR #103 سبز هستند.
+- گام بعدی اولویت‌دار: تکمیل آزمون Gateway تا تسویهٔ واقعی با حساب‌های صرفاً آزمایشی، و ادامهٔ چرخهٔ promo در PRهای کوچک مستقل.
+
+
+## ثبت قانون محصول و ممیزی — ۲۰۲۶-۱۰-۱۷: اولویت عملیاتی افغانستان
+
+### قانون جدید و اجباری
+- ترتیب اولویت بازار در محصول و برنامه‌ریزی: **افغانستان ← ایران ← کشورهای همسایه ← بازارهای بین‌المللی**.
+- اولویت نخست احراز هویت، شمارهٔ موبایل افغانستان است؛ ایران باید همچنان پشتیبانی شود اما معیار اصلی پذیرش و تجربهٔ اولیه افغانستان است.
+- این قانون در AI_ENGINEER_PERMANENT_INSTRUCTIONS.md ثبت شده و متن راهنمای شماره در client-web/src/config/app-config.json به‌روزرسانی شده است تا افغانستان نخست نمایش داده شود.
+
+### شواهد ممیزی فعلی
+- main بررسی‌شده در این نوبت: 1f00d29ca89ae5d06058f5201fa97efb7821b017.
+- PR #101 برای آزمون HTTP ورود با قالب بین‌المللی و تأیید با قالب ملی ادغام شده است: https://github.com/aliakbarhasani/safar-service/pull/101.
+- هر دو CI روی آخرین main بررسی‌شده موفق بوده‌اند: Backend CI https://github.com/aliakbarhasani/safar-service/actions/runs/39022069702 و Trip Management CI https://github.com/aliakbarhasani/safar-service/actions/runs/39022069672.
+- بک‌اند در 13-auth-management/domain/services/PhoneNumber.js شمارهٔ افغانستان را در قالب ملی 07xxxxxxxx استاندارد می‌کند و قالب‌های +93 و 0093 را می‌پذیرد. فایل client-web/src/lib/phone.ts نیز همین قالب ملی را برای رابط کاربری تشخیص می‌دهد.
+- محدودیت مهم: ممیزی این نوبت کد و آزمون‌های موجود را بررسی کرد؛ **فعالیت عملیاتی در افغانستان، اتصال پیامک واقعی اپراتورهای افغانستان، پوشش همهٔ مسیرهای ثبت‌نام/ورود در دستگاه واقعی و صحت تنظیمات تجاری/محلی هنوز با این شواهد ثابت نشده است**.
+
+### کار بعدی با بالاترین اولویت
+1. آزمون‌های مستقل و HTTP را بررسی کن تا شمارهٔ افغانستان در درخواست OTP، تأیید OTP، ثبت‌نام، جست‌وجوی حساب قدیمی، محدودسازی نرخ و نشست به‌طور کامل پوشش داده شود.
+2. مشخص کن ارائه‌دهندهٔ پیامک فعلی صرفاً آزمایشی است یا به درگاه واقعی قابل استفاده در افغانستان متصل است؛ هیچ پیامک واقعی نفرست و هیچ سرویس پولی را بدون اجازه فعال نکن.
+3. پس از اثبات احراز هویت افغانستان، مسیر عملیاتی اصلی افغانستان را کامل کن: ثبت‌نام/ورود، برآورد کرایه، ثبت سفر، تخصیص و پذیرش راننده، رسیدن، شروع/پایان و تسویه.
+4. فقط پس از اجرای آزمون‌های مرتبط، نتیجه و شکاف‌های باقی‌مانده را ثبت کن. تغییر متن راهنما به‌تنهایی اثبات عملیاتی بودن سرویس نیست.
+
+
+## ثبت اقدام — ۲۰۲۶-۱۰-۱۸: پاک‌سازی شرطی OTP پس از شکست پیامک
+
+- شاخه کاری موجود و مرتبط استفاده شد: `fix/otp-invalidate-after-sms-failure-2026-10-18`؛ PR مرتبط: [#108](https://github.com/aliakbarhasani/safar-service/pull/108). شاخه `main` تغییر داده نشد.
+- یافتهٔ ممیزی: پاک‌سازی بر اساس `phone_number + type` ممکن بود در رقابت هم‌زمان، OTP تازه‌ای را که درخواست دیگری جایگزین کرده بود حذف کند.
+- اصلاح در شاخه: `OtpRepository.deleteIfCodeHashMatches(phoneNumber, type, codeHash)` فقط رکوردی را حذف می‌کند که هش آن با OTP همان درخواست برابر باشد؛ مسیر حافظه‌ای نیز همین شرط را بررسی می‌کند. `RequestOtpUseCase` هنگام شکست ارسال از این عملیات شرطی استفاده می‌کند و خطای اصلی ارسال را حفظ می‌کند.
+- فایل‌های تغییرکرده: `13-auth-management/infrastructure/repositories/OtpRepository.js`، `13-auth-management/application/use-cases/RequestOtpUseCase.js`، `13-auth-management/tests/phone-number-normalization.test.js`.
+- آزمون رگرسیون اضافه/به‌روزرسانی شد تا فراخوانی پاک‌سازی با همان هش ذخیره‌شده را بررسی کند و حفظ خطای اصلی هنگام شکست پاک‌سازی را پوشش دهد.
+- ثبت تغییرات در شاخه: `62ffbe7842f634c5db74b19e4c96a038411b3c43`، `94aef1982f1807aeda672e9eb2cf46ee5dced805`، `f1d3193f0af82f97027e643d9dff68ea53adf4fb` و `77a22c00a953acdbbce8a97e667e24fffb5d63e8`.
+- وضعیت آزمون: **هنوز تأیید نشده**. ابزار GitHub در این بررسی نتیجهٔ اجرای Backend CI برای Commit جدید برنگرداند؛ وضعیت موجود شامل Deploy Preview در انتظار بود، نه نتیجهٔ آزمون موفق. تلاش برای دریافت مخزن جهت اجرای محلی نیز به‌دلیل نبود دسترسی شبکه به GitHub در محیط اجرا ناموفق شد. هیچ نتیجهٔ موفقی ادعا نمی‌شود.
+- خطر/کار باقی‌مانده: افزودن یا تأیید آزمون سطح Repository برای مقایسهٔ هش در PostgreSQL و حافظه؛ اجرای آزمون‌های OTP و CI روی PR #108؛ سپس ثبت نتایج واقعی. تا سبز شدن آزمون‌ها و بازبینی، PR در حالت پیش‌نویس بماند و ادغام نشود.
+- اقدام بعدی اولویت‌دار: تأیید آزمون شرطی پاک‌سازی و نتیجهٔ CI در PR #108؛ سپس ادامهٔ ممیزی اتصال واقعی درگاه پیامک افغانستان و وضعیت حفاظت شاخهٔ `main`.
+
+
+### تکمیل آزمون رگرسیون — ۲۰۲۶-۱۰-۱۸
+- آزمون سطح Repository نیز به `13-auth-management/tests/phone-number-normalization.test.js` اضافه شد: اگر کد قدیمی پس از شکست پیامک پاک‌سازی شود، کد جدیدتر در حافظه باید باقی بماند؛ حذف همان هش جدید باید رکورد را پاک کند.
+- Commit جدید آزمون: `9911dd5ffd131d6f0e8588e2139e0369332e24f7`.
+- وضعیت پس از آخرین تغییر: PR #108 همچنان باز و Draft است؛ برای Commit جدید نتیجهٔ CI یا وضعیت موفق آزمون از ابزار GitHub دریافت نشد. **آزمون‌ها اجراشده محسوب نمی‌شوند** و ادغام مجاز نیست تا اجرای واقعی و بررسی نتیجه انجام شود.
+
+
+### اصلاح گزارش وضعیت پس از دریافت نتیجهٔ واقعی CI — ۲۰۲۶-۱۰-۱۸
+- تصحیح گزارش قبلی: عبارت «آزمون‌ها هنوز تأیید نشده‌اند» مربوط به وضعیت پیش از اجرای CI بود و دیگر وضعیت جاری نیست.
+- برای HEAD فعلی درخواست ادغام #108، یعنی `f0fcabd4007061167078c76dc03b4c404a532aa2`، نتایج GitHub Actions بررسی شد:
+  - Backend CI Tests، اجرا `39154638991`: **موفق**؛ تمام مراحل گزارش‌شده از جمله آزمون‌های استانداردسازی شماره تلفن/احراز هویت موفق بودند.
+  - Trip Management CI، اجرا `39154638990`: **موفق**؛ ساخت وب و آزمون‌های گردش کار سفر موفق بودند.
+- پیوند شواهد: https://github.com/aliakbarhasani/safar-service/actions/runs/39154638991 و https://github.com/aliakbarhasani/safar-service/actions/runs/39154638990
+- بازبینی diff درخواست #108 انجام شد؛ تغییرات محدود به حذف شرطی OTP، مدیریت خطای ارسال و آزمون‌های رگرسیون است. آزمون مخزن برای رقابت کد جدیدتر در حافظه است؛ آزمون مستقیم رقابت روی PostgreSQL در این PR اضافه نشده و به‌عنوان پوشش تکمیلی باقی می‌ماند.
+- وضعیت فعلی: آزمون‌های CI **موفق**؛ PR #108 هنوز ادغام نشده است. ادغام در `main` خودکار انجام نمی‌شود؛ منتظر بازبینی/تصمیم ادغام مطابق فرایند مخزن می‌ماند.
+- نکتهٔ ممیزی جداگانه: `PROJECT_PROGRESS.md` در `main` هنوز Commit قدیمی `1f00d29...` را به‌عنوان main بررسی‌شده معرفی می‌کند، درحالی‌که فهرست Commitهای فعلی `main`، `a9ca87b...` را به‌عنوان جدیدترین Commit نشان می‌دهد. این اختلاف فقط در شاخهٔ کاری ثبت شد؛ `main` تغییر نکرد.
+
+
+## به‌روزرسانی کار احراز هویت ایمیل‌محور — ۲۰۲۶-۱۰-23
+
+- شاخه کاری: `feat/free-email-first-auth`
+- PR: [#109](https://github.com/aliakbarhasani/safar-service/pull/109) — باز، Draft؛ هنوز ادغام نشده است.
+- هدف: ثبت‌نام و ورود با ایمیل و گذرواژه برای کاهش وابستگی به پیامک پولی، با حفظ مسیر OTP شماره تلفن موجود.
+- تغییرات ثبت‌شده در این مرحله:
+  - `13-auth-management/application/use-cases/RegisterUserUseCase.js`: اصلاح الگوی اعتبارسنجی ایمیل.
+  - `13-auth-management/domain/entities/User.js`: حفظ سازگاری پیام خطای اعتبارسنجی تلفن با آزمون قدیمی.
+  - `13-auth-management/tests/phone-number-normalization.test.js`: به‌روزرسانی تست ثبت‌نام قدیمی با ایمیل اجباری.
+  - `00-infrastructure/database/migrations/__tests__/run-all-migrations.test.js`: به‌روزرسانی انتظار آخرین مهاجرت از 035 به 036.
+- شواهد CI آخرین اجرای قبلی: آزمون‌های تلفن پس از اصلاح موفق شدند؛ آزمون manifest مهاجرت شکست خورد چون هنوز مهاجرت 035 را آخرین مورد فرض می‌کرد. اصلاح آن ثبت شده، اما اجرای CI پس از آخرین Commit هنوز در دسترس/تأیید نشده است.
+- وضعیت: پیاده‌سازی اولیه ثبت‌نام/ورود ایمیلی انجام شده؛ تأیید نهایی نیازمند CI سبز و بررسی مهاجرت است.
+- خطر باز: گردش تأیید ایمیل هنوز پیاده‌سازی نشده است؛ حساب‌ها تأییدنشده می‌مانند و نباید به‌عنوان ایمیل تأییدشده تلقی شوند. مهاجرت 036 را قبل از تولید باید روی پایگاه آزمایشی/پشتیبان‌گیری‌شده آزمایش کرد.
+- گام بعدی اولویت‌دار: بررسی CI پس از Commit اخیر؛ رفع خطای واقعی بعدی، سپس آزمون یکپارچه ثبت‌نام/ورود و بررسی امن مهاجرت.

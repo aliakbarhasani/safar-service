@@ -2,8 +2,8 @@
  * AcceptTripUseCase - Application Layer (Mobility Engine)
  *
  * A driver accepts a trip. Fully atomic + event-driven (P2-2):
- *   1. canonical `trip-state-machine` pre-validates SEARCHING -> ACCEPTED
- *      (fail-fast: misuse is rejected before any DB work),
+ *   1. loads the current trip state and validates REQUESTED/SEARCHING -> ACCEPTED
+ *      against the canonical state machine (legacy REQUESTED trips remain supported),
  *   2. `TripRepository.updateTripStateAtomic` runs the whole accept inside
  *      one transaction (BEGIN → SELECT ... FOR UPDATE → conditional UPDATE →
  *      timeline → COMMIT); a state mismatch ROLLBACKs and throws a
@@ -38,60 +38,9 @@ class AcceptTripUseCase {
     }
 
     async execute({ tripId, driverId, changedByUserId = null }) {
-        if (!tripId || !driverId) {
-            const error = new Error('پارامترهای tripId و driverId الزامی هستند.');
-            error.code = 'ACCEPT_TRIP_VALIDATION';
-            error.statusCode = 400;
-            throw error;
-        }
-
-        // ۰) بررسی تخصیص (Acceptance Guard - P3-4): راننده باید از سوی
-        // سیستم Dispatch انتخاب شده باشد. در نبود Redis، گارد غیرفعال است.
-        if (this.redis) {
-            const dispatchKey = `${DISPATCH_KEY_PREFIX}${tripId}`;
-            const assignedDriverId = await this.redis.get(dispatchKey);
-            if (!assignedDriverId || assignedDriverId !== driverId) {
-                throw new UnauthorizedDispatchError(tripId, driverId);
-            }
-            // حذف کلید تا راننده دیگری نتواند از آن استفاده کند
-            await this.redis.del(dispatchKey);
-        }
-
-        // ۱) پیش‌اعتبارسنجی ماشین حالت کانونی (fail-fast، بدون دسترسی به DB)
-        // سفرها در CreateTripUseCase با REQUESTED ساخته می‌شوند؛ ماشین حالت
-        // canonical این انتقال را (REQUESTED -> ACCEPTED) مجاز می‌داند (خط ۲۸ فلن).
-        transitionTo(TripStatus.REQUESTED, TripStatus.ACCEPTED);
-
-        // ۲) پذیرش اتمیک با قفل ردیفی (مالکیت تراکنش با ریپازیتوری است)
-        const updated = await this.tripRepository.updateTripStateAtomic({
-            tripId,
-            expectedState: TripStatus.REQUESTED,
-            targetState: TripStatus.ACCEPTED,
-            driverId,
-            changedByUserId: changedByUserId || driverId,
-            changedByRole: 'driver',
-            reason: 'driver_accepted',
-        });
-
-        if (!updated) {
-            throw new TripNotFoundError(tripId);
-        }
-
-        // ۳) انتشار رویداد دامنه پس از Commit موفق (سرویس‌های دیگر مطلع می‌شوند)
-        this.emitEvent(TripDomainEvents.DriverAccepted, {
-            tripId,
-            driverId,
-            passengerId: updated.passenger_id,
-        });
-
-        return {
-            tripId: updated.id,
-            status: updated.status,
-            driverId: updated.driver_id,
-            passengerId: updated.passenger_id,
-            origin: { lat: updated.origin_lat, lng: updated.origin_lng },
-            destination: { lat: updated.dest_lat, lng: updated.dest_lng },
-        };
+        // SECURITY: مسیر قدیمی نباید بدون آفر معتبر و قفل توزیع سفر را بپذیرد.
+        // هر دو مسیر API از یک پیاده‌سازی واحد و اتمیک استفاده می‌کنند.
+        return this.acceptOffer({ tripId, driverId, changedByUserId });
     }
 
     /**
@@ -137,13 +86,21 @@ class AcceptTripUseCase {
 
         let updated;
         try {
-            // پیش‌اعتبارسنجی ماشین حالت کانونی (fail-fast، بدون دسترسی به DB)
-            transitionTo(TripStatus.REQUESTED, TripStatus.ACCEPTED);
+            // Load the current lifecycle state after obtaining the distributed
+            // lock. The atomic repository update below re-checks this exact state
+            // under SELECT ... FOR UPDATE, so a concurrent transition still fails closed.
+            const currentTrip = await this.tripRepository.getTripById(tripId);
+            if (!currentTrip) throw new TripNotFoundError(tripId);
+
+            const expectedState = String(currentTrip.status || '').toUpperCase();
+            // Support the intended SEARCHING -> ACCEPTED lifecycle while keeping
+            // existing REQUESTED -> ACCEPTED trips compatible during rollout.
+            transitionTo(expectedState, TripStatus.ACCEPTED);
 
             // ۳+۴) تغییر وضعیت + اتصال راننده + ثبت رویداد Outbox در یک تراکنش
             updated = await this.tripRepository.updateTripStateAtomic({
                 tripId,
-                expectedState: TripStatus.REQUESTED,
+                expectedState,
                 targetState: TripStatus.ACCEPTED,
                 driverId,
                 changedByUserId: changedByUserId || driverId,
@@ -165,6 +122,17 @@ class AcceptTripUseCase {
                 // نادیده گرفتن — قفل با TTL خودش منقضی می‌شود
             }
             throw error;
+        }
+
+        // Remove the dispatch slot as soon as acceptance commits. The delayed
+        // timeout worker uses this key to detect that the offer was resolved.
+        try {
+            if (this.tripOfferRepository.redis && typeof this.tripOfferRepository.redis.del === 'function') {
+                await this.tripOfferRepository.redis.del(`${DISPATCH_KEY_PREFIX}${tripId}`);
+            }
+        } catch (cleanupError) {
+            // DB state is already accepted; a timeout worker also checks the DB and lock.
+            console.warn('[AcceptTripUseCase] dispatch key cleanup failed:', cleanupError.message);
         }
 
         // ۵) انتشار درون‌فرآیندی برای مصرفکننده‌های فعلی؛ انتشار پایدار و

@@ -33,6 +33,9 @@ class FareQuoteStore {
   /** Persist a quote payload (JSON) with TTL. */
   async save(quote) {
     if (!quote || !quote.quoteId) throw new Error('FareQuoteStore.save: quote.quoteId is required');
+    if (this.redis.status === 'offline') {
+      throw new Error('FareQuoteStore: Redis is offline; quote was not persisted');
+    }
     const key = this._key(quote.quoteId);
     const payload = JSON.stringify(quote);
     if (typeof this.redis.setex === 'function') {
@@ -49,8 +52,15 @@ class FareQuoteStore {
     let raw = null;
     try {
       raw = await this.redis.get(this._key(quoteId));
-    } catch (_) {
-      return null;
+    } catch (cause) {
+      // A cache miss means the quote may be expired; a Redis outage does not.
+      // Preserve that distinction so trip creation does not misreport an outage
+      // as an expired quote and prompt users to repeat the same failing request.
+      const error = new Error('خواندن پیش‌فاکتور موقتاً در دسترس نیست؛ لطفاً دوباره تلاش کنید.');
+      error.code = 'FARE_QUOTE_STORE_UNAVAILABLE';
+      error.statusCode = 503;
+      error.cause = cause;
+      throw error;
     }
     if (!raw) return null;
     try {
@@ -66,6 +76,9 @@ class FareQuoteStore {
    */
   async saveQuote(quoteId, data, ttl = this.ttlSeconds) {
     if (!quoteId) throw new Error('FareQuoteStore.saveQuote: quoteId is required');
+    if (this.redis.status === 'offline') {
+      throw new Error('FareQuoteStore: Redis is offline; quote was not persisted');
+    }
     const effectiveTtl = Number(ttl) > 0 ? Number(ttl) : this.ttlSeconds;
     const quote = { quoteId, ...data };
     if (effectiveTtl === this.ttlSeconds) {
@@ -85,13 +98,39 @@ class FareQuoteStore {
     return this.get(quoteId);
   }
 
-  /** Consume (read + delete) — optional one-time-use semantics. */
+  /**
+   * Atomically consume a quote exactly once.
+   * GET+DEL in separate calls is race-prone: two concurrent trip requests could
+   * both read the same quote before either deletes it.
+   */
   async consume(quoteId) {
-    const quote = await this.get(quoteId);
-    if (quote && typeof this.redis.del === 'function') {
-      try { await this.redis.del(this._key(quoteId)); } catch (_) { /* ignore */ }
+    if (!quoteId) return null;
+    const key = this._key(quoteId);
+    let raw = null;
+
+    try {
+      if (typeof this.redis.getdel === 'function') {
+        raw = await this.redis.getdel(key);
+      } else if (typeof this.redis.eval === 'function') {
+        raw = await this.redis.eval(
+          "local value = redis.call('GET', KEYS[1]); if value then redis.call('DEL', KEYS[1]); end; return value",
+          1,
+          key,
+        );
+      } else {
+        // Fail closed rather than falling back to a non-atomic GET + DEL.
+        return null;
+      }
+    } catch (_) {
+      return null;
     }
-    return quote;
+
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw);
+    } catch (_) {
+      return null;
+    }
   }
 }
 

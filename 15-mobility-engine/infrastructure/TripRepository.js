@@ -181,7 +181,7 @@ class TripRepository {
      * @param {import('pg').PoolClient} client - transaction client
      */
     async updateTripStatus(
-        { tripId, status, driverId, cancelReason = null, cancelledBy = null, finalCost = null },
+        { tripId, status, driverId, cancelReason = null, cancelledBy = null, finalCost = null, startedAt = null },
         client,
     ) {
         const query = `
@@ -207,6 +207,7 @@ class TripRepository {
             cancelReason,
             cancelledBy,
             finalCost ?? null,
+            startedAt ?? null,
         ]);
         return result.rows[0];
     }

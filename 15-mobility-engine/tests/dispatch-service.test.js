@@ -24,7 +24,7 @@ function makeDriverService(driverStatuses = {}) {
     findById: jest.fn().mockImplementation((id) => {
       const status = driverStatuses[id];
       if (!status) return Promise.resolve(null);
-      return Promise.resolve({ id, operationalStatus: status });
+      return Promise.resolve({ id, operationalStatus: status, accountStatus: 'verified' });
     }),
   };
 }
@@ -74,7 +74,7 @@ describe('TripDispatchService', () => {
         { driverId: 'driver-1', distanceKm: 0.5 },
         { driverId: 'driver-2', distanceKm: 1.2 },
       ]);
-      const driverService = makeDriverService({ 'driver-1': 'available' });
+      const driverService = makeDriverService({ 'driver-1': 'online' });
       const redis = makeRedis();
       const eventBus = makeEventBus();
 
@@ -94,16 +94,36 @@ describe('TripDispatchService', () => {
       expect(result.tripId).toBe('trip-123');
 
       expect(redis.set).toHaveBeenCalledTimes(1);
-      const [key, value, exFlag, exValue] = redis.set.mock.calls[0];
+      const [key, value, nxFlag, exFlag, exValue] = redis.set.mock.calls[0];
       expect(key).toBe('dispatch:trip:trip-123');
       expect(value).toBe('driver-1');
+      expect(nxFlag).toBe('NX');
       expect(exFlag).toBe('EX');
-      expect(exValue).toBe(15);
+      expect(exValue).toBe(25);
 
       expect(eventBus.publish).toHaveBeenCalledTimes(1);
       expect(eventBus.events[0].event).toBe('TripProposedToDriver');
       expect(eventBus.events[0].data.tripId).toBe('trip-123');
       expect(eventBus.events[0].data.driverId).toBe('driver-1');
+    });
+
+    test('should not create a second offer when the trip already has a dispatch key', async () => {
+      const locationService = makeLocationService([{ driverId: 'driver-1', distanceKm: 0.5 }]);
+      const driverService = makeDriverService({ 'driver-1': 'online' });
+      const redis = makeRedis();
+      const eventBus = makeEventBus();
+      const tripOfferRepository = { createOffer: jest.fn().mockResolvedValue({ status: 'PENDING' }) };
+      const service = new TripDispatchService({
+        locationService, driverService, redisClient: redis, eventBus, tripOfferRepository,
+      });
+
+      const first = await service.dispatchTrip('trip-idempotent', 51.389, 35.6892);
+      const second = await service.dispatchTrip('trip-idempotent', 51.389, 35.6892);
+
+      expect(first.status).toBe('DRIVER_PROPOSED');
+      expect(second.status).toBe('DRIVER_ALREADY_PROPOSED');
+      expect(tripOfferRepository.createOffer).toHaveBeenCalledTimes(1);
+      expect(eventBus.publish).toHaveBeenCalledTimes(1);
     });
 
     test('should publish NoDriverFound when no drivers in radius', async () => {
@@ -135,7 +155,7 @@ describe('TripDispatchService', () => {
       const driverService = makeDriverService({
         'driver-busy': 'busy',
         'driver-offline': 'offline',
-        'driver-available': 'available',
+        'driver-available': 'online',
       });
       const redis = makeRedis();
       const eventBus = makeEventBus();
@@ -215,24 +235,66 @@ describe('TripDispatchService', () => {
       expect(result.status).toBe('ALREADY_RESOLVED');
     });
 
-    test('should delete key and publish TripDispatchTimeout event', async () => {
+    test('should not retry a trip that has already been accepted', async () => {
+      const redis = makeRedis();
+      redis.store.set('dispatch:trip:trip-accepted', 'driver-old');
+      const locationService = makeLocationService([{ driverId: 'driver-next', distanceKm: 0.5 }]);
+      const tripRepository = {
+        getTripById: jest.fn().mockResolvedValue({
+          id: 'trip-accepted',
+          status: 'ACCEPTED',
+          origin_lng: 51.389,
+          origin_lat: 35.6892,
+        }),
+      };
+      const service = new TripDispatchService({
+        locationService,
+        driverService: makeDriverService({ 'driver-next': 'online' }),
+        redisClient: redis,
+        tripRepository,
+      });
+
+      const result = await service.handleDispatchTimeout('trip-accepted');
+
+      expect(result.status).toBe('ALREADY_RESOLVED');
+      expect(redis.store.has('dispatch:trip:trip-accepted')).toBe(false);
+      expect(locationService.findNearbyDrivers).not.toHaveBeenCalled();
+    });
+
+    test('should retry with another available driver after an unaccepted offer times out', async () => {
       const redis = makeRedis();
       redis.store.set('dispatch:trip:trip-timeout', 'driver-old');
       const eventBus = makeEventBus();
+      const locationService = makeLocationService([
+        { driverId: 'driver-old', distanceKm: 0.2 },
+        { driverId: 'driver-next', distanceKm: 0.8 },
+      ]);
+      const driverService = makeDriverService({ 'driver-old': 'online', 'driver-next': 'online' });
+      const tripRepository = {
+        getTripById: jest.fn().mockResolvedValue({
+          id: 'trip-timeout',
+          status: 'REQUESTED',
+          origin_lng: 51.389,
+          origin_lat: 35.6892,
+        }),
+      };
 
       const service = new TripDispatchService({
-        locationService: makeLocationService(),
-        driverService: makeDriverService(),
+        locationService,
+        driverService,
         redisClient: redis,
         eventBus,
+        tripRepository,
       });
 
       const result = await service.handleDispatchTimeout('trip-timeout');
 
-      expect(result.status).toBe('RETRY_INITIATED');
-      expect(result.previousDriverId).toBe('driver-old');
-      expect(redis.store.has('dispatch:trip:trip-timeout')).toBe(false);
-      expect(eventBus.events[0].event).toBe('TripDispatchTimeout');
+      expect(result.status).toBe('DRIVER_PROPOSED');
+      expect(result.driverId).toBe('driver-next');
+      expect(locationService.findNearbyDrivers).toHaveBeenCalledWith(51.389, 35.6892, 3);
+      expect(redis.store.get('dispatch:trip:trip-timeout')).toBe('driver-next');
+      expect(eventBus.events.some((event) => event.event === 'TripDispatchTimeout')).toBe(true);
+      expect(eventBus.events.some((event) => event.event === 'TripProposedToDriver')).toBe(true);
     });
   });
 });

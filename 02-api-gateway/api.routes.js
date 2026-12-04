@@ -90,6 +90,9 @@ router.use('/api/users', userRoutes);
 // ===== مسیرهای احراز هویت و ثبت‌نام (10-auth-management) =====
 const authRoutes = require('../10-auth-management/presentation/routes/AuthRouter');
 router.use('/api/auth', authRoutes);
+// Browser and mobile session authentication: validates the RS256 access token,
+// HttpOnly cookie/Bearer delivery, and active-session revocation state.
+const { authenticate: authenticateSession } = require('../13-auth-management/presentation/middleware/auth.middleware');
 
 const registrationRoutes = require('../10-auth-management/presentation/routes/RegistrationRouter');
 router.use('/api/auth', registrationRoutes);
@@ -98,7 +101,7 @@ router.use('/api/auth', registrationRoutes);
 // ساخت AuthService (کلید خصوصی RSA) — redis در time of use دوباره تنظیم می‌شود
 const { AuthService } = require('../22-iam-service/application/AuthService');
 const iamAuthRoutes = createIamAuthRoutes({
-  authService: new AuthService({ issuer: 'safar-iam' }),
+  authService: new AuthService({ issuer: 'safar-iam', redis: iamRedisClient }),
   logger: console,
 });
 router.use('/api/v1/auth', iamAuthRoutes);
@@ -119,7 +122,7 @@ router.use('/api/drivers', driverRoutes);
 // بازارچه روی 3012 — جلوگیری از تداخل با سرویس‌های دیگر (AdminPanel روی 3002)
 // مسیرهای سرویس مقصد: /api/v1/marketplace/products | /products/:id | /health
 const marketplaceProxy = createProxyMiddleware({
-  target: process.env.MARKETPLACE_URL || 'http://localhost:3012',
+  target: process.env.MARKETPLACE_URL || 'http://127.0.0.1:3012',
   changeOrigin: true,
   logLevel: 'warn',
   pathRewrite: rewriteToServicePrefix('/api/v1/marketplace'),
@@ -136,7 +139,7 @@ router.use('/api/v1/marketplace', marketplaceProxy);
 // تبلیغات روی 3013 — جدا از سایر سرویس‌ها
 // مسیرهای سرویس مقصد: /api/v1/ads/campaigns | /campaigns/:id | /health
 const adsProxy = createProxyMiddleware({
-  target: process.env.ADS_URL || 'http://localhost:3013',
+  target: process.env.ADS_URL || 'http://127.0.0.1:3013',
   changeOrigin: true,
   logLevel: 'warn',
   pathRewrite: rewriteToServicePrefix('/api/v1/ads'),
@@ -201,15 +204,23 @@ const { FareQuoteStore } = require('../16-pricing-service/infrastructure/FareQuo
 // { event, data, timestamp } — بنابراین adapter باید (event, data) را بگیرد.
 const mobilityEventBus = require('../15-mobility-engine/infrastructure/events/event-bus');
 const emitTripEvent = (event, data) => mobilityEventBus.publish(event, data);
+
+// ثبت صریح پردازشگرهای مالی در همان فرایندی که رویدادهای سفر را منتشر می‌کند.
+// بدون این ثبت، وجود handlerها به‌تنهایی باعث تسویه/آزادسازی وجه نمی‌شود.
+const { registerTripCompletedHandler } = require('../05-wallet-service/handlers/trip-completed.handler');
+const { registerTripCancelledHandler } = require('../05-wallet-service/handlers/trip-cancelled.handler');
+registerTripCompletedHandler({ eventBus: mobilityEventBus });
+registerTripCancelledHandler({ eventBus: mobilityEventBus });
 const pricingRedisClient = createRedisClient();
 const demandSupplyTracker = new DemandSupplyTracker(pricingRedisClient);
 const fareQuoteStore = new FareQuoteStore(pricingRedisClient);
 const createTripUseCase = new CreateTripUseCase({ tripRepository, pricingRepository, emitEvent: emitTripEvent, fareQuoteStore });
+const tripOfferRepository = new TripOfferRepository({ redisClient: pricingRedisClient });
 const acceptTripUseCase = new AcceptTripUseCase({
   tripRepository,
   emitEvent: emitTripEvent,
   // (P13-2) پیشنهاد سفر + قفل توزیع‌شده روی Redis (SETNX)
-  tripOfferRepository: new TripOfferRepository({ redisClient: pricingRedisClient }),
+  tripOfferRepository,
 });
 const arriveAtPickupUseCase = new ArriveAtPickupUseCase({ tripRepository, emitEvent: emitTripEvent });
 const startTripUseCase = new StartTripUseCase({ tripRepository, emitEvent: emitTripEvent });
@@ -223,17 +234,28 @@ const tripController = new TripController({
     endTripUseCase,
     cancelTripUseCase,
 });
-const tripRouter = createTripRouter(tripController);
+const tripRouter = createTripRouter(tripController, iamAuthorize);
 // محافظت‌شده: همه عملیات سفر نیازمند احراز هویت هستند (RS256 / کوکی HttpOnly)
 // (P11-1) لایه‌ی احراز هویت Stateless (IAM) پیش از RBAC — توکن Bearer با public.pem وریفای می‌شود
-router.use('/api/v1/trips', iamAuthenticate, authenticate, tripRouter);
+router.use('/api/v1/trips', authenticateSession, tripRouter);
 
 // (P11-2) خواندن یک سفر با سیاست ABAC (trip:read:own)
 // fetchTripById منبع را از دیتابیس می‌خواند تا سیاست مالکیت مسافر/راننده اعمال شود.
 async function fetchTripById(tripId) {
   const pool = getPool();
   const { rows } = await pool.query(
-    'SELECT id, passenger_id, driver_id FROM trips WHERE id = $1',
+    `SELECT
+       t.id, t.passenger_id, t.driver_id, d.user_id AS driver_user_id,
+       t.lifecycle_status AS status, t.service_type,
+       t.origin_address, t.origin_latitude AS origin_lat, t.origin_longitude AS origin_lng,
+       t.destination_address, t.destination_latitude AS dest_lat, t.destination_longitude AS dest_lng,
+       t.estimated_cost, t.final_cost, t.currency_id,
+       t.created_at, t.started_at, t.finished_at, t.cancel_reason,
+       d.first_name AS driver_first_name, d.last_name AS driver_last_name,
+       d.vehicle_type AS driver_vehicle_type
+     FROM trips t
+     LEFT JOIN drivers d ON d.id = t.driver_id AND d.deleted_at IS NULL
+     WHERE t.id = $1`,
     [tripId]
   );
   const row = rows && rows[0];
@@ -242,18 +264,45 @@ async function fetchTripById(tripId) {
     id: row.id,
     passengerId: row.passenger_id,
     driverId: row.driver_id,
+    driverUserId: row.driver_user_id,
+    status: row.status,
+    serviceType: row.service_type,
+    origin: { address: row.origin_address, latitude: row.origin_lat, longitude: row.origin_lng },
+    destination: { address: row.destination_address, latitude: row.dest_lat, longitude: row.dest_lng },
+    estimatedCost: row.estimated_cost,
+    finalCost: row.final_cost,
+    currencyId: row.currency_id,
+    createdAt: row.created_at,
+    startedAt: row.started_at,
+    finishedAt: row.finished_at,
+    cancelReason: row.cancel_reason,
+    driver: row.driver_id ? {
+      firstName: row.driver_first_name,
+      lastName: row.driver_last_name,
+      vehicleType: row.driver_vehicle_type,
+    } : null,
   };
 }
 router.get(
   '/api/v1/trips/:id',
-  iamAuthenticate,
+  authenticateSession,
   iamAuthorize('trip:read:own', async (req) => fetchTripById(req.params.id)),
   async (req, res) => {
-    // پس از عبور authorize، منبع در req.resource موجود است
+    // پس از عبور authorize، منبع در req.resource موجود است.
     const resource = req.resource;
     if (!resource) return res.status(404).json({ success: false, error: 'trip not found' });
-    // در فاز حاضر فقط ابرداری مجوز (شاذنه) گزارش می‌شود؛ هندلر کامل خواندن در فاز بعدی.
-    return res.status(200).json({ success: true, data: { tripId: resource.id } });
+
+    // شناسه‌های داخلی مالکیت برای ABAC هستند؛ آن‌ها را به DTO عمومی برنمی‌گردانیم.
+    const {
+      passengerId: _passengerId,
+      driverId: _driverId,
+      driverUserId: _driverUserId,
+      ...tripDetails
+    } = resource;
+    return res.status(200).json({
+      success: true,
+      data: tripDetails,
+    });
   }
 );
 
@@ -265,10 +314,11 @@ const { RedisGeoRepository } = require('../24-location-service/infrastructure/Re
 const { FindNearbyDriversUseCase } = require('../24-location-service/application/FindNearbyDriversUseCase');
 const { createLocationRoutes } = require('../24-location-service/routes/location.routes');
 const geoRepository = new RedisGeoRepository({ redisClient: pricingRedisClient });
+const findNearbyDriversUseCase = new FindNearbyDriversUseCase({ geoRepository });
 const locationRoutes = createLocationRoutes({
   geoRepository,
-  findNearbyDriversUseCase: new FindNearbyDriversUseCase({ geoRepository }),
-  iamAuthenticate,
+  findNearbyDriversUseCase,
+  iamAuthenticate: authenticateSession,
   authorize: iamAuthorize,
   logger: console,
 });
@@ -280,7 +330,7 @@ router.use('/api/v1/location', locationRoutes);
 const { createDispatchRoutes } = require('../15-mobility-engine/routes/dispatch.routes');
 const dispatchRoutes = createDispatchRoutes({
   acceptTripUseCase,
-  iamAuthenticate,
+  iamAuthenticate: authenticateSession,
   logger: console,
 });
 router.use('/api/v1/dispatch', dispatchRoutes);
@@ -345,7 +395,7 @@ try {
   // اگر پایگاه داده/وابستگی در دسترس نبود، تخفیف فعال نمیشود ولی سرویس قیمت سالم میماند.
   console.warn('[gateway] Promo service unavailable:', err.message);
 }
-const calculateFareUseCase = new CalculateFareUseCase({ demandSupplyTracker, fareQuoteStore, dynamicConfigStore, promoService: validatePromoUseCase });
+const calculateFareUseCase = new CalculateFareUseCase({ demandSupplyTracker, fareQuoteStore, dynamicConfigStore, promoService: validatePromoUseCase, pricingRepository });
 
 // (P10-1) مسیرهای مدیریت تنظیمات پویا (20-admin-service)
 const { createConfigRoutes } = require('../20-admin-service/routes/config.routes');
@@ -357,7 +407,7 @@ const configController = new ConfigController({
 const adminConfigRoutes = createConfigRoutes({
   configController,
   // (P11-2) سیاست ABAC: احراز هویت Stateless (IAM) + مجوز admin:config:write
-  authenticate: iamAuthenticate,
+  authenticate: authenticateSession,
   authorize: (_, _extractor) => iamAuthorize('admin:config:write'),
 });
 router.use('/api/v1/admin/configs', adminConfigRoutes);
@@ -369,12 +419,14 @@ router.get('/api/v1/trip/estimate', async (req, res) => {
   const dLat = Number(req.query.destLat);
   const dLng = Number(req.query.destLng);
   const promoCode = req.query.promoCode ? String(req.query.promoCode) : null;
+  const serviceType = req.query.serviceType ? String(req.query.serviceType) : 'urban_taxi';
   try {
     const result = await calculateFareUseCase.execute({
       originLat: oLat,
       originLng: oLng,
       destLat: dLat,
       destLng: dLng,
+      serviceType,
       promoCode,
     });
     // ثبت تقاضای منطقه مبدأ در پس‌زمینه (fire-and-forget؛ عدم block کردن پاسخ)
@@ -383,13 +435,15 @@ router.get('/api/v1/trip/estimate', async (req, res) => {
     }
     return res.status(200).json({ success: true, data: result });
   } catch (error) {
-    return res.status(error.statusCode || 400).json({ success: false, error: error.message });
+    const { toPublicApiError } = require('./utils/public-error');
+    const response = toPublicApiError(error);
+    return res.status(response.statusCode).json(response.body);
   }
 });
 
 // ===== نقشه حرارتی مناطق پرتقاضا (P6-2) — مخصوص رانندگان =====
 // مناطقی که surgeMultiplier > 1.0 دارند به همراه ضریب هر منطقه.
-router.get('/api/v1/pricing/heatmap', authenticate, async (req, res) => {
+router.get('/api/v1/pricing/heatmap', authenticate, authorize('driver', 'admin', 'super_admin'), async (req, res) => {
   try {
     const zones = await demandSupplyTracker.getActiveSurgeZones();
     return res.status(200).json({ success: true, data: zones });

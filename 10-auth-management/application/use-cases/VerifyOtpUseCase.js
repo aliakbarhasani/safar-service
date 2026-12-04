@@ -1,17 +1,16 @@
 const bcrypt = require('bcryptjs');
-const User = require('../../domain/entities/User');
-const OtpRepository = require('../../infrastructure/repositories/OtpRepository');
+const crypto = require('crypto');
 const UserRepository = require('../../infrastructure/repositories/UserRepository');
+const OtpRepository = require('../../infrastructure/repositories/OtpRepository');
 const JwtService = require('../../domain/services/JwtService');
 const SessionManager = require('../../domain/services/SessionManager');
+const { normalizePhoneNumber } = require('../../domain/services/PhoneNumber');
 
 class VerifyOtpUseCase {
   constructor({ otpRepository = null, userRepository = null, jwtService = null, sessionManager = null } = {}) {
     this.otpRepository = otpRepository || new OtpRepository();
     this.userRepository = userRepository || new UserRepository();
-    // از JwtService (RS256) استفاده می‌شود تا الگوریتم توکن با بقیه سیستم یکی باشد
     this.jwtService = jwtService || new JwtService();
-    // SessionManager: ثبت نشست کاربر در user_sessions (refresh token, role, ...)
     this.sessionManager = sessionManager || new SessionManager();
   }
 
@@ -20,11 +19,17 @@ class VerifyOtpUseCase {
       throw new Error('phoneNumber and otpCode are required');
     }
 
-    const otpEntry = await this.otpRepository.findByPhoneNumber(phoneNumber, type);
-
-    if (!otpEntry) {
-      throw new Error('Invalid OTP');
+    const normalizedPhoneNumber = normalizePhoneNumber(phoneNumber);
+    if (!normalizedPhoneNumber) {
+      const error = new Error('A valid phone number is required');
+      error.code = 'INVALID_PHONE_NUMBER';
+      error.statusCode = 400;
+      throw error;
     }
+    phoneNumber = normalizedPhoneNumber;
+
+    const otpEntry = await this.otpRepository.findByPhoneNumber(phoneNumber, type);
+    if (!otpEntry) throw new Error('Invalid OTP');
 
     if (otpEntry.isUsed) {
       throw new Error('OTP has already been used. Please request a new one.');
@@ -42,15 +47,24 @@ class VerifyOtpUseCase {
 
     const isCodeValid = await bcrypt.compare(otpCode, otpEntry.codeHash);
     if (!isCodeValid) {
-      await this.otpRepository.incrementAttempt(phoneNumber, type);
+      const attempt = await this.otpRepository.incrementAttempt(phoneNumber, type);
+      if (!attempt.accepted || attempt.attempts >= attempt.maxAttempts) {
+        await this.otpRepository.delete(phoneNumber, type);
+        throw new Error('Maximum OTP attempts exceeded. Please request a new one.');
+      }
       throw new Error('Invalid OTP');
     }
 
-    await this.otpRepository.markUsed(phoneNumber, type);
+    // Atomically consume the OTP so concurrent requests cannot both authenticate
+    // with the same code. The repository performs the final state check in the DB.
+    const marked = await this.otpRepository.markUsed(phoneNumber, type);
+    if (!marked.accepted) {
+      throw new Error('OTP has already been used or is no longer valid. Please request a new one.');
+    }
 
     let user = await this.userRepository.findByPhoneNumber(phoneNumber);
     if (!user) {
-      const randomPassword = `otp-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+      const randomPassword = `otp-${crypto.randomBytes(24).toString('base64url')}`;
       const passwordHash = await bcrypt.hash(randomPassword, 10);
       user = await this.userRepository.create({
         phoneNumber,
@@ -63,13 +77,9 @@ class VerifyOtpUseCase {
       });
     }
 
-    // صدور Access Token و ثبت نشست کاربر در دیتابیس (user_sessions).
-    // در صورت در دسترس نبودن دیتابیس، به‌صورت امن روی یک access token ساده
-    // (بدون session) fallback می‌شویم تا قرارداد پاسخ موبایل هرگز نشکند.
-    let accessToken = null;
-    let refreshToken = null;
-    let sessionId = null;
-
+    // Session creation is mandatory because authentication middleware validates
+    // the access-token jti against user_sessions. A bare JWT fallback would
+    // therefore create a token that is immediately rejected by middleware.
     try {
       const session = await this.sessionManager.createSession(
         {
@@ -82,37 +92,31 @@ class VerifyOtpUseCase {
           ipAddress: deviceInfo.ipAddress,
         }
       );
-      accessToken = session.accessToken;
-      refreshToken = session.refreshToken;
-      sessionId = session.sessionId;
-    } catch (sessionErr) {
-      console.warn(
-        '[VerifyOtpUseCase] Session creation failed; falling back to bare access token:',
-        sessionErr.message
-      );
-      accessToken = this.jwtService.generateAccessToken({
-        id: user.id,
-        phoneNumber: user.phone_number,
-        role: user.role,
-      });
-    }
 
-    return {
-      success: true,
-      message: 'OTP verified successfully',
-      token: accessToken,
-      refreshToken: refreshToken || undefined,
-      sessionId: sessionId || undefined,
-      user: {
-        id: user.id,
-        phoneNumber: user.phone_number,
-        firstName: user.first_name,
-        lastName: user.last_name,
-        email: user.email,
-        role: user.role,
-        status: user.status,
-      },
-    };
+      return {
+        success: true,
+        message: 'OTP verified successfully',
+        token: session.accessToken,
+        refreshToken: session.refreshToken,
+        sessionId: session.sessionId,
+        user: {
+          id: user.id,
+          phoneNumber: user.phone_number,
+          firstName: user.first_name,
+          lastName: user.last_name,
+          email: user.email,
+          role: user.role,
+          status: user.status,
+        },
+      };
+    } catch (sessionErr) {
+      const error = new Error(
+        'Authentication session store is temporarily unavailable. Please try again later.'
+      );
+      error.code = 'AUTH_SESSION_UNAVAILABLE';
+      error.cause = sessionErr;
+      throw error;
+    }
   }
 }
 

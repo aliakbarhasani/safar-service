@@ -69,7 +69,7 @@ class CalculateFareUseCase {
    *        (P10-2) سرویس اعتبارسنجی کد تخفیف — validate({ code, userId, fare })
    *        را با خروجی { valid, discountAmount, finalFare } پیاده‌سازی می‌کند.
    */
-  constructor({ demandSupplyTracker, fareQuoteStore = null, dynamicConfigStore = null, promoService = null }) {
+  constructor({ demandSupplyTracker, fareQuoteStore = null, dynamicConfigStore = null, promoService = null, pricingRepository = null }) {
     if (!demandSupplyTracker) {
       throw new Error('CalculateFareUseCase: demandSupplyTracker is required');
     }
@@ -77,6 +77,7 @@ class CalculateFareUseCase {
     this.fareQuoteStore = fareQuoteStore;
     this.configStore = dynamicConfigStore;
     this.promoService = promoService;
+    this.pricingRepository = pricingRepository;
   }
 
   /**
@@ -91,7 +92,7 @@ class CalculateFareUseCase {
    * @param {string} [input.promoCode] - optional promo code for discount (P10-2)
    * @returns {Promise<{ estimatedFare:number, distance:number, surgeMultiplier:number, geohash:string, discountAmount?:number, finalFare?:number, promoCode?:string }>}
    */
-  async execute({ originLat, originLng, destLat, destLng, perKmRate = null, baseFare = null, supply = null, promoCode = null }) {
+  async execute({ originLat, originLng, destLat, destLng, serviceType = 'urban_taxi', perKmRate = null, baseFare = null, supply = null, promoCode = null, userId = null }) {
     const oLat = Number(originLat);
     const oLng = Number(originLng);
     const dLat = Number(destLat);
@@ -116,17 +117,38 @@ class CalculateFareUseCase {
       throw err;
     }
 
+    if (!isValidServiceType(serviceType)) {
+      const err = new Error('نوع سرویس برای محاسبه قیمت نامعتبر است.');
+      err.code = 'FARE_INVALID_SERVICE_TYPE';
+      err.statusCode = 400;
+      throw err;
+    }
+
     const distance = round2(haversineKm(oLat, oLng, dLat, dLng));
 
     // (P10-1) خواندن تنظیمات پویا از DynamicConfigStore (با fallback به config استاتیک)
     let rate, base;
     if (this.configStore) {
-      rate = perKmRate != null ? Number(perKmRate) : (await this.configStore.getConfig(CONFIG_KEYS.perKmRate, parseFloat((config.trip || {}).perKmRate) || 2000));
-      base = baseFare != null ? Number(baseFare) : (await this.configStore.getConfig(CONFIG_KEYS.baseFare, parseFloat((config.trip || {}).baseFare) || 15000));
+      const configuredRate = Number((config.trip || {}).perKmRate);
+      const configuredBase = Number((config.trip || {}).baseFare);
+      const fallbackRate = Number.isFinite(configuredRate) && configuredRate >= 0 ? configuredRate : 2000;
+      const fallbackBase = Number.isFinite(configuredBase) && configuredBase >= 0 ? configuredBase : 15000;
+      rate = perKmRate != null ? Number(perKmRate) : (await this.configStore.getConfig(CONFIG_KEYS.perKmRate, fallbackRate));
+      base = baseFare != null ? Number(baseFare) : (await this.configStore.getConfig(CONFIG_KEYS.baseFare, fallbackBase));
     } else {
-      rate = perKmRate != null ? Number(perKmRate) : parseFloat((config.trip || {}).perKmRate) || 2000;
-      base = baseFare != null ? Number(baseFare) : parseFloat((config.trip || {}).baseFare) || 0;
+      const configuredRate = Number((config.trip || {}).perKmRate);
+      const configuredBase = Number((config.trip || {}).baseFare);
+      rate = perKmRate != null ? Number(perKmRate) : (Number.isFinite(configuredRate) && configuredRate >= 0 ? configuredRate : 2000);
+      base = baseFare != null ? Number(baseFare) : (Number.isFinite(configuredBase) && configuredBase >= 0 ? configuredBase : 15000);
     }
+    if (![rate, base].every((value) => Number.isFinite(Number(value)) && Number(value) >= 0)) {
+      const err = new Error('تنظیمات کرایه معتبر نیست.');
+      err.code = 'FARE_CONFIG_INVALID';
+      err.statusCode = 503;
+      throw err;
+    }
+    rate = Number(rate);
+    base = Number(base);
 
     const geohash = ngeohash.encode(oLat, oLng, GEOHASH_PRECISION);
     const { ratio } = await this.tracker.getSupplyAndDemand(geohash, { supply });
@@ -135,24 +157,31 @@ class CalculateFareUseCase {
     const basePrice = distance * rate + base;
     const estimatedFare = Math.round(basePrice * surgeMultiplier);
 
-    const result = { estimatedFare, distance, surgeMultiplier, geohash, demandRatio: ratio };
+    const result = { estimatedFare, distance, surgeMultiplier, geohash, demandRatio: ratio, serviceType };
 
-    // (P10-2) Promo code validation — if promoCode provided and promoService injected
-    if (promoCode && this.promoService) {
-      try {
-        const promoResult = await this.promoService.validate({
-          code: promoCode,
-          userId: null, // userId not available at estimate time; validated at trip creation
-          fare: estimatedFare,
-        });
-        if (promoResult && promoResult.valid) {
-          result.discountAmount = promoResult.discountAmount;
-          result.finalFare = estimatedFare - promoResult.discountAmount;
-          result.promoCode = promoCode;
-        }
-      } catch (_) {
-        // Promo validation failure should not break fare estimation
+    // Promo codes are user-specific and must never be silently ignored.
+    // The public estimate endpoint has no authenticated user, so it cannot apply
+    // a promo code. Also refuse to discount a protected quote until the discount
+    // and promo reference are persisted in the SQL quote consumed by trip creation.
+    if (promoCode) {
+      const promoError = (message, code, statusCode) => {
+        const error = new Error(message);
+        error.code = code;
+        error.statusCode = statusCode;
+        return error;
+      };
+      if (!userId) {
+        throw promoError('برای استفاده از کد تخفیف ابتدا وارد حساب کاربری شوید.', 'PROMO_AUTH_REQUIRED', 401);
       }
+
+      // FAIL CLOSED: the current quote persistence path writes the undiscounted
+      // fare to PostgreSQL and does not bind the promo/user/discount to the quote.
+      // Never return a discount that trip creation and settlement cannot honor.
+      throw promoError(
+        'اعمال کد تخفیف تا زمان ثبت اتمیک آن در پیش‌فاکتور و سفر غیرفعال است.',
+        'PROMO_QUOTE_UNSUPPORTED',
+        503,
+      );
     }
 
     // (P6-2) الگوی Fare Quote: ذخیره Quote ضد-دستکاری در Redis با TTL 5 دقیقه.
@@ -163,6 +192,7 @@ class CalculateFareUseCase {
       const expiresAt = new Date(createdAt.getTime() + this.fareQuoteStore.ttlSeconds * 1000);
       const quote = {
         quoteId,
+        serviceType,
         estimatedFare,
         distance,
         surgeMultiplier,
@@ -174,12 +204,65 @@ class CalculateFareUseCase {
         createdAt: createdAt.toISOString(),
         expiresAt: expiresAt.toISOString(),
       };
+      // Trip creation requires the matching SQL row and Redis payload. Do not
+      // create a Redis-only quote or return a successful estimate that cannot be
+      // consumed by the authoritative PostgreSQL transaction.
+      if (!this.pricingRepository || typeof this.pricingRepository.saveFareQuote !== 'function') {
+        const error = new Error('ذخیره‌سازی امن پیش‌فاکتور در دسترس نیست؛ لطفاً دوباره تلاش کنید.');
+        error.code = 'FARE_QUOTE_PERSISTENCE_UNAVAILABLE';
+        error.statusCode = 503;
+        throw error;
+      }
+
+      let sqlQuotePersisted = false;
       try {
+        // SQL row and Redis payload share one ID: trips.quote_id has an FK to quotes.id.
+        // Persist the audit/foreign-key record first; only expose the quote ID after
+        // the coordinate-bound Redis payload is also stored successfully.
+        await this.pricingRepository.saveFareQuote({
+          quoteId,
+          serviceType,
+          estimatedFare,
+          currencyCode: 'IRT',
+          expiresAt: quote.expiresAt,
+          inputSnapshot: {
+            serviceType,
+            originLat: oLat,
+            originLng: oLng,
+            destLat: dLat,
+            destLng: dLng,
+            distance,
+          },
+          calculationSnapshot: {
+            estimatedFare,
+            distance,
+            surgeMultiplier,
+            geohash,
+            demandRatio: ratio,
+          },
+        });
+        sqlQuotePersisted = true;
         await this.fareQuoteStore.save(quote);
         result.quoteId = quoteId;
         result.expiresAt = quote.expiresAt;
-      } catch (_) {
-        // خطای Redis نباید تخمین قیمت را بشکند؛ quoteId بدون ذخیره برنمیگردد.
+      } catch (cause) {
+        // If SQL committed but Redis failed, expire the unreachable SQL quote so
+        // it cannot remain indefinitely in CREATED state. Preserve the original
+        // persistence error even if cleanup itself is temporarily unavailable.
+        if (sqlQuotePersisted && typeof this.pricingRepository.expireUnpublishedFareQuote === 'function') {
+          try {
+            await this.pricingRepository.expireUnpublishedFareQuote(quoteId);
+          } catch (cleanupError) {
+            console.warn('[pricing] failed to expire unpublished fare quote:', cleanupError && cleanupError.message);
+          }
+        }
+        // Never return success when the quote cannot be consumed consistently.
+        // Keep implementation details in server logs, not in the public response.
+        console.warn('[pricing] fare quote persistence failed:', cause && cause.message);
+        const error = new Error('ذخیره‌سازی پیش‌فاکتور موقتاً ناموفق بود؛ لطفاً دوباره تلاش کنید.');
+        error.code = 'FARE_QUOTE_PERSISTENCE_FAILED';
+        error.statusCode = 503;
+        throw error;
       }
     }
 

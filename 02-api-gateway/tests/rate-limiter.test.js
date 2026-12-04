@@ -7,7 +7,6 @@
 
 const { createRateLimiter } = require('../middlewares/rate-limiter.middleware');
 
-// Mock Redis Client
 function createMockRedis(initialCount = 0) {
   let count = initialCount;
 
@@ -15,12 +14,24 @@ function createMockRedis(initialCount = 0) {
     multi() {
       const operations = [];
       return {
-        zremrangebyscore(key, min, max) { operations.push({ op: 'zremrangebyscore', key, min, max }); return this; },
-        zadd(key, score, member) { operations.push({ op: 'zadd', key, score, member }); return this; },
-        zcard(key) { operations.push({ op: 'zcard', key }); return this; },
-        pexpire(key, ms) { operations.push({ op: 'pexpire', key, ms }); return this; },
+        zremrangebyscore(key, min, max) {
+          operations.push({ op: 'zremrangebyscore', key, min, max });
+          return this;
+        },
+        zadd(key, score, member) {
+          operations.push({ op: 'zadd', key, score, member });
+          return this;
+        },
+        zcard(key) {
+          operations.push({ op: 'zcard', key });
+          return this;
+        },
+        pexpire(key, ms) {
+          operations.push({ op: 'pexpire', key, ms });
+          return this;
+        },
         async exec() {
-          return operations.map(op => {
+          return operations.map((op) => {
             if (op.op === 'zcard') return [null, ++count];
             return [null, 1];
           });
@@ -30,12 +41,7 @@ function createMockRedis(initialCount = 0) {
   };
 }
 
-function createMockReq(ip = '127.0.0.1', user = null) {
-  return { ip, user, headers: {} };
-}
-
-function createMockRes() {
-  const headers = {};
+function createFailingRedis() {
   return {
     headers,
     statusCode: null,

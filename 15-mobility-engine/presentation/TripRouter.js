@@ -1,28 +1,27 @@
 const express = require('express');
+const { requireDriverRole } = require('../routes/dispatch.routes');
 
 /**
  * creates the Mobility Engine Express router (unified trips API).
  * @param {Object} tripController - instance of TripController
  */
-function createTripRouter(tripController) {
+function createTripRouter(tripController, authorize = null) {
     const router = express.Router();
 
-    // ساخت سفر جدید (مسیر عمومی، در صورت نیاز احراز هویت در Gateway اعمال می‌شود)
-    router.post('/', tripController.createTrip.bind(tripController));
+    // ایجاد سفر فقط برای نقش‌هایی مجاز است که مجوز trip:create دارند (مانند PASSENGER).
+    // احراز هویت در API Gateway انجام می‌شود؛ این middleware مجوز را هم در سمت سرور بررسی می‌کند.
+    const createTripAuthorization = typeof authorize === 'function'
+        ? authorize('trip:create')
+        : (req, res, next) => next();
+    router.post('/', createTripAuthorization, tripController.createTrip.bind(tripController));
 
-    // پذیرش سفر توسط راننده (با کنترل همزمانی)
-    router.post('/:tripId/accept', tripController.acceptTrip.bind(tripController));
+    // عملیات چرخه سفر که فقط راننده (یا super_admin) مجاز به انجام آن است.
+    router.post('/:tripId/accept', requireDriverRole, tripController.acceptTrip.bind(tripController));
+    router.post('/:tripId/arrived', requireDriverRole, tripController.driverArrived.bind(tripController));
+    router.post('/:tripId/start', requireDriverRole, tripController.startTrip.bind(tripController));
+    router.post('/:tripId/complete', requireDriverRole, tripController.completeTrip.bind(tripController));
 
-    // راننده به مبدأ رسید
-    router.post('/:tripId/arrived', tripController.driverArrived.bind(tripController));
-
-    // شروع سفر
-    router.post('/:tripId/start', tripController.startTrip.bind(tripController));
-
-    // تکمیل سفر
-    router.post('/:tripId/complete', tripController.completeTrip.bind(tripController));
-
-    // لغو سفر
+    // لغو سفر می‌تواند توسط مسافر یا راننده انجام شود؛ مالکیت در UseCase بررسی می‌شود.
     router.post('/:tripId/cancel', tripController.cancelTrip.bind(tripController));
 
     return router;
