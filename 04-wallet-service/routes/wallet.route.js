@@ -19,7 +19,8 @@ const {
   refund,
   getTransactions
 } = require('../controllers/wallet.controller');
-const { authenticate, authorize } = require('../../10-auth-management/presentation/middleware/auth.middleware');
+const { authenticate, authorize: authorizeRole } = require('../../10-auth-management/presentation/middleware/auth.middleware');
+const { authorize: authorizePermission } = require('../../25-rbac-service/presentation/middleware/rbac.middleware');
 const config = require('../../13-config-system/server.config');
 
 const walletLimiter = rateLimit({

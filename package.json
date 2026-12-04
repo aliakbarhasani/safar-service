@@ -7,9 +7,9 @@
     "dev": "node scripts/start-all.js",
     "test": "jest --runInBand --testTimeout=30000",
     "start:api": "node server.js",
-    "start:marketplace": "node 09-marketplace/run-server.js",
-    "start:ads": "node 10-ads-service/run-server.js",
-    "db:migrate": "node 00-infrastructure/database/migrations/run-all-migrations.js"
+    "start:marketplace": "node 07-marketplace/run-server.js",
+    "start:ads": "node 08-ads-service/run-server.js",
+    "db:migrate": "node 33-infrastructure/database/migrations/run-all-migrations.js"
   },
   "dependencies": {
     "axios": "^1.20.0",

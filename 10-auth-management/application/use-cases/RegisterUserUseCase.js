@@ -2,6 +2,7 @@ const bcrypt = require('bcryptjs');
 const User = require('../../domain/entities/User');
 const UserRepository = require('../../infrastructure/repositories/UserRepository');
 const eventBus = require('../../../31-core-system/EventBus');
+const { normalizePhoneNumber } = require('../../domain/services/PhoneNumber');
 
 class RegisterUserUseCase {
   constructor(userRepository = null) {

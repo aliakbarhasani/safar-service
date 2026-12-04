@@ -16,7 +16,7 @@
  */
 
 const express = require('express');
-const driverService = require('../../07-driver-service/services/driver.service');
+const driverService = require('../../05-driver-service/services/driver.service');
 
 const DRIVER_ROLE = 'DRIVER';
 const SUPER_ADMIN_ROLE = 'SUPER_ADMIN';

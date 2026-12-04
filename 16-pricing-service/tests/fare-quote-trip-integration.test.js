@@ -1,9 +1,9 @@
 'use strict';
 
 const { Pool } = require('pg');
-const PricingRepository = require('../../15-pricing-engine/infrastructure/PricingRepository');
-const TripRepository = require('../../16-mobility-engine/infrastructure/TripRepository');
-const CreateTripUseCase = require('../../16-mobility-engine/application/CreateTripUseCase');
+const PricingRepository = require('../../14-pricing-engine/infrastructure/PricingRepository');
+const TripRepository = require('../../15-mobility-engine/infrastructure/TripRepository');
+const CreateTripUseCase = require('../../15-mobility-engine/application/CreateTripUseCase');
 const { CalculateFareUseCase } = require('../application/CalculateFareUseCase');
 const { FareQuoteStore } = require('../infrastructure/FareQuoteStore');
 

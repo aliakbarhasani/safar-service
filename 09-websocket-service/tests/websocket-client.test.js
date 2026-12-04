@@ -17,7 +17,7 @@ const PRIVATE_KEY = fs.readFileSync(
 );
 
 function signRs256(payload) {
-  return jwt.sign(payload, PRIVATE_KEY, { algorithm: 'RS256', expiresIn: '5m' });
+  return jwt.sign({ type: 'access', ...payload }, PRIVATE_KEY, { algorithm: 'RS256', expiresIn: '5m' });
 }
 
 // ── Mock EventBus ──────────────────────────────────────────────────────────

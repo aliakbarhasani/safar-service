@@ -14,7 +14,7 @@
 const fs = require('fs');
 const path = require('path');
 const { Pool } = require('pg');
-const config = require('../../13-config-system/server.config');
+const config = require('../../../13-config-system/server.config');
 
 async function runMigration() {
   const pool = new Pool(config.pg);
@@ -72,8 +72,12 @@ async function runMigration() {
   }
 }
 
-if (require.main === module) {
-  main();
+function main() {
+  const message = 'Unsafe legacy migration runner disabled; use npm run db:migrate.';
+  console.error(message);
+  process.exitCode = 1;
 }
+
+if (require.main === module) main();
 
 module.exports = { main };

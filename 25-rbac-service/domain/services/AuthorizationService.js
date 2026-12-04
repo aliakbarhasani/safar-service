@@ -14,7 +14,7 @@ class AuthorizationService {
     this.adminRole = adminRole;
   }
 
-  /** آیا نقش معتبر است؟ (منبع حقیقت واحد: 01-core-system/constants/Roles.js) */
+  /** آیا نقش معتبر است؟ (منبع حقیقت واحد: 31-core-system/constants/Roles.js) */
   isValidRole(role) {
     return isValidRole(role);
   }

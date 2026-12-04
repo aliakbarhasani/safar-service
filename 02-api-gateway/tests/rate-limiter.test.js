@@ -41,6 +41,23 @@ function createMockRedis(initialCount = 0) {
   };
 }
 
+function createMockReq(ip = '127.0.0.1', user = null) {
+  return { ip, user, headers: {} };
+}
+
+function createMockRes() {
+  const headers = {};
+  return {
+    headers,
+    statusCode: null,
+    jsonData: null,
+    setHeader(key, value) { headers[key] = value; },
+    set(key, value) { headers[key] = value; return this; },
+    status(code) { this.statusCode = code; return this; },
+    json(data) { this.jsonData = data; return this; },
+  };
+}
+
 function createFailingRedis() {
   return {
     headers,

@@ -11,7 +11,10 @@ const { AuthService } = require('../../22-iam-service/application/AuthService');
 const { authenticate } = require('../middlewares/auth.middleware');
 
 describe('API Gateway - auth.middleware (P11-1)', () => {
-  const authService = new AuthService({ issuer: 'safar-iam' });
+  const authService = new AuthService({
+    issuer: 'safar-iam',
+    redis: { set: jest.fn().mockResolvedValue('OK') },
+  });
 
   function runMiddlewareWith(middleware, req) {
     return new Promise((resolve) => {

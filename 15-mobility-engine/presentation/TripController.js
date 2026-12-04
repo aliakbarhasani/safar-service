@@ -3,7 +3,7 @@ const {
     RideAlreadyAcceptedError,
     InvalidRideStateTransitionError,
 } = require('../domain/errors/RideErrors');
-const driverService = require('../../07-driver-service/services/driver.service');
+const driverService = require('../../05-driver-service/services/driver.service');
 
 async function resolveTripActor(req) {
     const user = (req && req.user) || {};
@@ -129,7 +129,7 @@ class TripController {
             if (error.statusCode === 404) {
                 return res.status(404).json({ success: false, error: error.message });
             }
-            return res.status(500).json({ success: false, error: error.message || 'خطای داخلی در پذیرش سفر.' });
+            return res.status(500).json({ success: false, error: 'خطای داخلی در پذیرش سفر. لطفاً دوباره تلاش کنید.' });
         }
     }
 
@@ -279,7 +279,7 @@ class TripController {
             if (error.statusCode === 404) {
                 return res.status(404).json({ success: false, error: error.message });
             }
-            return res.status(500).json({ success: false, error: error.message || 'خطای داخلی در لغو سفر.' });
+            return res.status(500).json({ success: false, error: 'خطای داخلی در لغو سفر. لطفاً دوباره تلاش کنید.' });
         }
     }
 }

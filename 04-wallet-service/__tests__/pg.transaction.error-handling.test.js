@@ -7,7 +7,7 @@ jest.mock('pg', () => ({
   Pool: jest.fn(() => mockPool),
 }));
 
-jest.mock('../../14-config-system/server.config', () => ({
+jest.mock('../../13-config-system/server.config', () => ({
   pg: {
     host: 'localhost',
     port: 5432,

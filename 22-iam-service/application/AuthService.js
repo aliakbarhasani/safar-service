@@ -9,7 +9,7 @@
  *                     همراه userId و role با انقضای ۷ روز ذخیره می‌شود.
  *
  * SECURITY: IAM و همه‌ی مصرف‌کنندگان داخلی باید از زوج کلید مرکزی پروژه
- * در 00-infrastructure/keys استفاده کنند تا یک Access Token در سرویس‌های
+ * در 33-infrastructure/keys استفاده کنند تا یک Access Token در سرویس‌های
  * مختلف با کلیدهای متفاوت رد نشود.
  */
 
@@ -21,7 +21,7 @@ const jwt = require('jsonwebtoken');
 const ACCESS_TOKEN_TTL_SECONDS = 15 * 60; // 15 دقیقه
 const REFRESH_TOKEN_TTL_SECONDS = 7 * 24 * 60 * 60; // 7 روز
 const REFRESH_PREFIX = 'iam:refresh:';
-const CENTRAL_KEYS_DIR = path.resolve(__dirname, '../../00-infrastructure/keys');
+const CENTRAL_KEYS_DIR = path.resolve(__dirname, '../../33-infrastructure/keys');
 const DEFAULT_PRIVATE_KEY_PATH = path.join(CENTRAL_KEYS_DIR, 'jwt_private.pem');
 const DEFAULT_PUBLIC_KEY_PATH = path.join(CENTRAL_KEYS_DIR, 'jwt_public.pem');
 

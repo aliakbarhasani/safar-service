@@ -5,9 +5,9 @@ const net = require('net');
 const request = require('supertest');
 const { Pool } = require('pg');
 const Redis = require('ioredis');
-const JwtService = require('../../13-auth-management/domain/services/JwtService');
-const SessionManager = require('../../13-auth-management/domain/services/SessionManager');
-const SessionRepository = require('../../13-auth-management/infrastructure/repositories/SessionRepository');
+const JwtService = require('../../10-auth-management/domain/services/JwtService');
+const SessionManager = require('../../10-auth-management/domain/services/SessionManager');
+const SessionRepository = require('../../10-auth-management/infrastructure/repositories/SessionRepository');
 
 const ORIGIN = { lat: 35.6997, lng: 51.3378 };
 const DESTINATION = { lat: 35.6892, lng: 51.389 };
@@ -131,7 +131,7 @@ describe('Full API Gateway trip journey (PostgreSQL + Redis + real HTTP)', () =>
 
     const port = await findAvailablePort();
     baseUrl = `http://127.0.0.1:${port}`;
-    gateway = spawn(process.execPath, ['01-core-system/server.js'], {
+    gateway = spawn(process.execPath, ['31-core-system/server.js'], {
       cwd: process.cwd(),
       env: {
         ...process.env,

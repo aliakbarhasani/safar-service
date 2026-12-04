@@ -4,7 +4,7 @@ const JwtService = require('../../domain/services/JwtService');
 
 // نکته مهم: هاردکد کردن شماره موبایل ثابت در تست‌های یکپارچگی، با state ماندگار
 // دیتابیس (otp_codes / users) در اجراهای متوالی برخورد می‌کند و به صورت
-// نادمختصری (flaky) خطای 401 می‌دهد. مانند E2E موجود در 01-core-system
+// نادمختصری (flaky) خطای 401 می‌دهد. مانند E2E موجود در 31-core-system
 // (تابع freshPhone) یک شماره تازه و یکتا در هر اجرا تولید می‌کنیم تا تست
 // قطعی (deterministic) و همیشه سبز بماند.
 function freshPhone() {

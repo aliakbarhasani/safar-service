@@ -11,7 +11,7 @@
 const config = {
   testMatch: ['**/?(*.)+(spec|test).[jt]s?(x)'],
   moduleNameMapper: {
-    '^@/(.*)$': '<rootDir>/client-web/src/$1',
+    '^@/(.*)$': '<rootDir>/26-client-web/src/$1',
   },
   // Archived modules are retained for reference only and are not compatible
   // with the active application module paths.

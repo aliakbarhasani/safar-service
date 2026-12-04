@@ -15,7 +15,7 @@
 function registerConnectionHandlers(io, { eventBus = null, canAccessTrip = null, isAssignedDriver = null } = {}) {
   // Authorization queries fail closed: DB errors never grant room access.
   const queryTripAccess = async (tripId, userId, role) => {
-    const pool = require('../../01-core-system/database/db').getPool();
+    const pool = require('../../31-core-system/database/db').getPool();
     const { rows } = await pool.query(
       `SELECT t.passenger_id::text AS passenger_id, d.user_id::text AS driver_user_id
          FROM trips t LEFT JOIN drivers d ON d.id = t.driver_id
@@ -30,7 +30,7 @@ function registerConnectionHandlers(io, { eventBus = null, canAccessTrip = null,
       || String(trip.driver_user_id || '') === String(userId);
   };
   const queryAssignedDriver = async (tripId, userId) => {
-    const pool = require('../../01-core-system/database/db').getPool();
+    const pool = require('../../31-core-system/database/db').getPool();
     const { rows } = await pool.query(
       `SELECT 1 FROM trips t JOIN drivers d ON d.id = t.driver_id
         WHERE t.id::text = $1 AND d.user_id::text = $2 LIMIT 1`,

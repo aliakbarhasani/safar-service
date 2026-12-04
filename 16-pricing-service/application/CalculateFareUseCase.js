@@ -15,6 +15,7 @@
 const ngeohash = require('ngeohash');
 const crypto = require('crypto');
 const config = require('../../13-config-system/server.config');
+const { isValidServiceType } = require('../../31-core-system/constants/ServiceTypes');
 
 const GEOHASH_PRECISION = 5;
 const MAX_SURGE = 2.0;

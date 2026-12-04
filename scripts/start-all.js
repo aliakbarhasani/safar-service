@@ -8,8 +8,8 @@ const path = require('path');
 const root = path.resolve(__dirname, '..');
 const services = [
   { name: 'api-gateway', entry: 'server.js' },
-  { name: 'marketplace', entry: '09-marketplace/run-server.js' },
-  { name: 'ads-service', entry: '10-ads-service/run-server.js' },
+  { name: 'marketplace', entry: '07-marketplace/run-server.js' },
+  { name: 'ads-service', entry: '08-ads-service/run-server.js' },
 ];
 
 const children = [];
@@ -71,7 +71,7 @@ if (!shouldAutoMigrate) {
   console.log('[start-all] Automatic migrations are disabled; set AUTO_MIGRATE=true to run them explicitly.');
   startServices();
 } else {
-  const migrationPath = path.resolve(root, '00-infrastructure/database/migrations/run-all-migrations.js');
+  const migrationPath = path.resolve(root, '33-infrastructure/database/migrations/run-all-migrations.js');
   console.log('[start-all] Applying database migrations before starting services...');
   const migration = spawn(process.execPath, [migrationPath], {
     cwd: root,

@@ -29,12 +29,12 @@ jobs:
       - name: Run taxi fare confirmation regression tests
         env:
           NODE_ENV: test
-        run: npm test -- --runTestsByPath client-web/src/services/taxiService.test.js
+        run: npm test -- --runTestsByPath 26-client-web/src/services/taxiService.test.js
 
       - name: Run JWT key generation safety tests
         env:
           NODE_ENV: test
-        run: npm test -- --runTestsByPath 00-infrastructure/keys/__tests__/generate-keys.test.js
+        run: npm test -- --runTestsByPath 33-infrastructure/keys/__tests__/generate-keys.test.js
 
       - name: Verify critical proxy-addr advisory is remediated
         run: |
@@ -126,29 +126,29 @@ jobs:
 
       - name: Check wallet source and regression-test syntax
         run: |
-          node --check 05-wallet-service/models/wallet.model.js
-          node --check 05-wallet-service/models/transaction.model.js
-          node --check 05-wallet-service/models/escrow.model.js
-          node --check 05-wallet-service/services/wallet.service.js
-          node --check 05-wallet-service/__tests__/trip-completed-handler.test.js
-          node --check 05-wallet-service/__tests__/wallet-model-currency.test.js
-          node --check 00-infrastructure/database/migrations/run-all-migrations.js
-          node --check 00-infrastructure/database/migrations/__tests__/run-all-migrations.integration.test.js
+          node --check 04-wallet-service/models/wallet.model.js
+          node --check 04-wallet-service/models/transaction.model.js
+          node --check 04-wallet-service/models/escrow.model.js
+          node --check 04-wallet-service/services/wallet.service.js
+          node --check 04-wallet-service/__tests__/trip-completed-handler.test.js
+          node --check 04-wallet-service/__tests__/wallet-model-currency.test.js
+          node --check 33-infrastructure/database/migrations/run-all-migrations.js
+          node --check 33-infrastructure/database/migrations/__tests__/run-all-migrations.integration.test.js
 
       - name: Generate ephemeral RS256 test keys
         env:
           NODE_ENV: test
-        run: node 00-infrastructure/keys/generate-keys.js
+        run: node 33-infrastructure/keys/generate-keys.js
 
       - name: Run authentication phone normalization regression tests
         env:
           NODE_ENV: test
-        run: npm test -- --runTestsByPath 13-auth-management/tests/user-phone-validation.test.js 13-auth-management/tests/phone-number-normalization.test.js 13-auth-management/tests/sms-provider-strategy.test.js
+        run: npm test -- --runTestsByPath 10-auth-management/tests/user-phone-validation.test.js 10-auth-management/tests/phone-number-normalization.test.js 10-auth-management/tests/sms-provider-strategy.test.js
 
       - name: Run PostgreSQL migration runner unit tests
         env:
           NODE_ENV: test
-        run: npm test -- --runTestsByPath 00-infrastructure/database/migrations/__tests__/run-all-migrations.test.js
+        run: npm test -- --runTestsByPath 33-infrastructure/database/migrations/__tests__/run-all-migrations.test.js
 
       - name: Run PostgreSQL migrations
         env:
@@ -158,7 +158,7 @@ jobs:
           PG_USER: test_user
           PG_PASSWORD: test_password
           NODE_ENV: test
-        run: node 00-infrastructure/database/migrations/run-all-migrations.js
+        run: node 33-infrastructure/database/migrations/run-all-migrations.js
       
 
       - name: Run authentication end-to-end regression tests
@@ -170,7 +170,7 @@ jobs:
           PG_USER: test_user
           PG_PASSWORD: test_password
           DATABASE_URL: postgres://test_user:test_password@127.0.0.1:5433/safar_test_db
-        run: npm test -- --runTestsByPath 13-auth-management/tests/integration/AuthIntegration.test.js
+        run: npm test -- --runTestsByPath 10-auth-management/tests/integration/AuthIntegration.test.js
 
       - name: Run fare quote to trip database integration regression
         env:
@@ -182,7 +182,7 @@ jobs:
           PG_USER: test_user
           PG_PASSWORD: test_password
           DATABASE_URL: postgres://test_user:test_password@127.0.0.1:5433/safar_test_db
-        run: npm test -- --runTestsByPath 18-pricing-service/tests/fare-quote-trip-integration.test.js
+        run: npm test -- --runTestsByPath 16-pricing-service/tests/fare-quote-trip-integration.test.js
 
 
       - name: Run authenticated trip creation HTTP integration regression
@@ -196,7 +196,7 @@ jobs:
           PG_PASSWORD: test_password
           DATABASE_URL: postgres://test_user:test_password@127.0.0.1:5433/safar_test_db
           REDIS_URL: redis://127.0.0.1:6379
-        run: npm test -- --runTestsByPath 16-mobility-engine/tests/trip-http-authenticated-create.integration.test.js
+        run: npm test -- --runTestsByPath 15-mobility-engine/tests/trip-http-authenticated-create.integration.test.js
 
       - name: Run full API Gateway trip journey end-to-end regression
         env:
@@ -211,7 +211,7 @@ jobs:
           REDIS_URL: redis://127.0.0.1:6379
           REDIS_HOST: 127.0.0.1
           REDIS_PORT: 6379
-        run: npm test -- --runTestsByPath 16-mobility-engine/tests/gateway-trip-full-stack.e2e.test.js
+        run: npm test -- --runTestsByPath 15-mobility-engine/tests/gateway-trip-full-stack.e2e.test.js
 
       - name: Verify wallet reconciliation snapshot returns numeric monetary values
         env:
@@ -260,7 +260,7 @@ jobs:
           PG_USER: test_user
           PG_PASSWORD: test_password
           NODE_ENV: test
-        run: node 00-infrastructure/database/migrations/run-all-migrations.js
+        run: node 33-infrastructure/database/migrations/run-all-migrations.js
 
       - name: Verify PostgreSQL migration rollback and ledger atomicity
         env:
@@ -271,7 +271,7 @@ jobs:
           PG_PASSWORD: test_password
           MIGRATION_INTEGRATION_TESTS: '1'
           NODE_ENV: test
-        run: npm test -- --runTestsByPath 00-infrastructure/database/migrations/__tests__/run-all-migrations.integration.test.js
+        run: npm test -- --runTestsByPath 33-infrastructure/database/migrations/__tests__/run-all-migrations.integration.test.js
 
 
 
@@ -286,11 +286,11 @@ jobs:
           NODE_ENV: test
         run: |
           set -euo pipefail
-          migration_file="00-infrastructure/database/migrations/001_initial_global_schema.sql"
+          migration_file="33-infrastructure/database/migrations/001_initial_global_schema.sql"
           expected_checksum="$(sha256sum "$migration_file" | awk '{print $1}')"
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "UPDATE public.schema_migrations SET checksum = repeat('0', 64) WHERE migration_id = '001_initial_global_schema.sql'"
           set +e
-          output="$(node 00-infrastructure/database/migrations/run-all-migrations.js 2>&1)"
+          output="$(node 33-infrastructure/database/migrations/run-all-migrations.js 2>&1)"
           status=$?
           set -e
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "UPDATE public.schema_migrations SET checksum = '$expected_checksum' WHERE migration_id = '001_initial_global_schema.sql'"
@@ -321,57 +321,57 @@ jobs:
       - name: Run trip lifecycle and driver acceptance regression tests
         env:
           NODE_ENV: test
-        run: npm test -- --runTestsByPath 16-mobility-engine/tests/unit/trip-state-machine.test.js 16-mobility-engine/tests/accept-trip-use-case.test.js 16-mobility-engine/tests/trip-lifecycle-events.test.js
+        run: npm test -- --runTestsByPath 15-mobility-engine/tests/unit/trip-state-machine.test.js 15-mobility-engine/tests/accept-trip-use-case.test.js 15-mobility-engine/tests/trip-lifecycle-events.test.js
 
       - name: Run trip creation authorization regression tests
         env:
           NODE_ENV: test
-        run: npm test -- --runTestsByPath 16-mobility-engine/tests/trip-router-auth.test.js
+        run: npm test -- --runTestsByPath 15-mobility-engine/tests/trip-router-auth.test.js
 
       - name: Run IAM login fail-closed regression test
         env:
           NODE_ENV: test
-        run: npm test -- --runTestsByPath 24-iam-service/__tests__/auth.routes.test.js
+        run: npm test -- --runTestsByPath 22-iam-service/__tests__/auth.routes.test.js
 
       - name: Run wallet transaction-ledger verification regression tests
         env:
           NODE_ENV: test
-        run: npm test -- --runTestsByPath 05-wallet-service/__tests__/reconciliation.verify-transaction.test.js
+        run: npm test -- --runTestsByPath 04-wallet-service/__tests__/reconciliation.verify-transaction.test.js
 
       - name: Run wallet reconciliation decimal precision regression tests
         env:
           NODE_ENV: test
-        run: npm test -- --runTestsByPath 05-wallet-service/__tests__/reconciliation.decimal-precision.test.js
+        run: npm test -- --runTestsByPath 04-wallet-service/__tests__/reconciliation.decimal-precision.test.js
 
       - name: Run wallet trip-settlement regression tests
         env:
           NODE_ENV: test
-        run: npm test -- --runTestsByPath 05-wallet-service/__tests__/trip-completed-handler.test.js 05-wallet-service/__tests__/wallet-model-currency.test.js
+        run: npm test -- --runTestsByPath 04-wallet-service/__tests__/trip-completed-handler.test.js 04-wallet-service/__tests__/wallet-model-currency.test.js
 
       - name: Run wallet escrow release controller security tests
         env:
           NODE_ENV: test
-        run: npm test -- --runTestsByPath 05-wallet-service/__tests__/wallet.controller.escrow.test.js
+        run: npm test -- --runTestsByPath 04-wallet-service/__tests__/wallet.controller.escrow.test.js
 
       - name: Run wallet transfer idempotency regression tests
         env:
           NODE_ENV: test
-        run: npm test -- --runTestsByPath 05-wallet-service/__tests__/wallet.service.transfer-idempotency.test.js 05-wallet-service/__tests__/wallet.controller.transfer-idempotency.test.js
+        run: npm test -- --runTestsByPath 04-wallet-service/__tests__/wallet.service.transfer-idempotency.test.js 04-wallet-service/__tests__/wallet.controller.transfer-idempotency.test.js
       - name: Run wallet external-reference idempotency regression tests
         env:
           NODE_ENV: test
-        run: npm test -- --runTestsByPath 05-wallet-service/__tests__/wallet.service.reference-idempotency.test.js
+        run: npm test -- --runTestsByPath 04-wallet-service/__tests__/wallet.service.reference-idempotency.test.js
 
       - name: Check wallet transfer idempotency test syntax
         run: |
-          node --check 05-wallet-service/__tests__/wallet.service.transfer-idempotency.test.js
-          node --check 05-wallet-service/__tests__/wallet.controller.transfer-idempotency.test.js
+          node --check 04-wallet-service/__tests__/wallet.service.transfer-idempotency.test.js
+          node --check 04-wallet-service/__tests__/wallet.controller.transfer-idempotency.test.js
 
       - name: Run promo validation lock-safety regression tests
         env:
           NODE_ENV: test
         run: |
-          node --check 23-promo-service/application/ValidatePromoUseCase.js
-          node --check 23-promo-service/tests/ValidatePromoUseCase.test.js
-          node 23-promo-service/tests/ValidatePromoUseCase.test.js
+          node --check 21-promo-service/application/ValidatePromoUseCase.js
+          node --check 21-promo-service/tests/ValidatePromoUseCase.test.js
+          node 21-promo-service/tests/ValidatePromoUseCase.test.js
 

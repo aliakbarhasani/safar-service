@@ -1,7 +1,7 @@
 /**
  * event-bus.js - Mobility Engine EventBus adapter (Infrastructure Layer)
  *
- * Re-exports the central singleton EventBus (`01-core-system/EventBus`)
+ * Re-exports the central singleton EventBus (`31-core-system/EventBus`)
  * so the mobility engine publishes domain events without a direct
  * dependency on the Wallet (or any other) module. In-process pub/sub
  * via Node EventEmitter; envelope shape: { event, data, timestamp }.

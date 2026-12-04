@@ -44,9 +44,9 @@ const pg = require('../db/pg');
 const Wallet = require('../models/wallet.model');
 const Transaction = require('../models/transaction.model');
 const Escrow = require('../models/escrow.model');
-const EventBus = require('../../01-core-system/EventBus');
+const EventBus = require('../../31-core-system/EventBus');
 const walletService = require('../services/wallet.service');
-const config = require('../../14-config-system/server.config');
+const config = require('../../13-config-system/server.config');
 const { TripCompletedHandler, TRIP_COMPLETED_EVENT } = require('../handlers/trip-completed.handler');
 
 function makeFakeBus() {

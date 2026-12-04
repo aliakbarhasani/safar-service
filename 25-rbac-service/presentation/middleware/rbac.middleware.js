@@ -19,9 +19,9 @@ const PermissionRepository = require('../../infrastructure/repositories/Permissi
 const UserRepository = require('../../infrastructure/repositories/UserRepository');
 const AuthorizationService = require('../../domain/services/AuthorizationService');
 const PermissionUseCases = require('../../application/use-cases/PermissionUseCases');
-const SessionRepository = require('../../../13-auth-management/infrastructure/repositories/SessionRepository');
+const SessionRepository = require('../../../10-auth-management/infrastructure/repositories/SessionRepository');
 
-// --- بارگذاری یک‌باره کلید عمومی RS256 (منبع: 00-infrastructure/keys) ---
+// --- بارگذاری یک‌باره کلید عمومی RS256 (منبع: 33-infrastructure/keys) ---
 // SECURITY: No fallback to HS256 or default secret. RS256 with valid public key is mandatory.
 let PUBLIC_KEY = null;
 try {

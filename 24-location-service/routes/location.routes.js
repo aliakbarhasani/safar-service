@@ -14,7 +14,7 @@
  */
 
 const express = require('express');
-const driverService = require('../../07-driver-service/services/driver.service');
+const driverService = require('../../05-driver-service/services/driver.service');
 
 function createLocationRoutes({
   geoRepository,

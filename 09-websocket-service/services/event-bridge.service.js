@@ -2,7 +2,7 @@
  * event-bridge.service.js - Event Bus → WebSocket Bridge (P4-1)
  *
  * Subscribes to domain events published on the central EventBus
- * (01-core-system/EventBus) and fans them out to the appropriate
+ * (31-core-system/EventBus) and fans them out to the appropriate
  * Socket.io rooms / sockets.
  *
  * Event mapping:

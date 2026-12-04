@@ -16,12 +16,12 @@ jest.mock('../models/transaction.model', () => ({
   createLedgerEntry: jest.fn(),
 }));
 jest.mock('../models/escrow.model', () => ({}));
-jest.mock('../../14-config-system/server.config', () => ({ wallet: {}, trip: {} }));
-jest.mock('../../01-core-system/EventBus', () => ({ publish: jest.fn() }));
+jest.mock('../../13-config-system/server.config', () => ({ wallet: {}, trip: {} }));
+jest.mock('../../31-core-system/EventBus', () => ({ publish: jest.fn() }));
 
 const Wallet = require('../models/wallet.model');
 const Transaction = require('../models/transaction.model');
-const eventBus = require('../../01-core-system/EventBus');
+const eventBus = require('../../31-core-system/EventBus');
 const walletService = require('../services/wallet.service');
 
 const senderId = 'sender-uuid';

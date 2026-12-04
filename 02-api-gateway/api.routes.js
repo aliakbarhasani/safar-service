@@ -12,8 +12,10 @@ const { getPool } = require('../31-core-system/database/db');
 // (FIX/P0) پیکربندی مرکزی سرویس — پیش‌تر این فایل از `config.trip` (خط ۳۰۳) و
 // `config.pg` (خطوط ۳۱۴–۳۱۸) استفاده می‌کرد بدون آنکه `config` را import کند؛
 // همین باعث `ReferenceError: config is not defined` و کرش کامل بوت Gateway
-// (و در نتیجه کرش `01-core-system/app.js` که این فایل را require می‌کند) می‌شد.
+// (و در نتیجه کرش `31-core-system/app.js` که این فایل را require می‌کند) می‌شد.
 const config = require('../13-config-system/server.config');
+const { createRedisClient } = require('../16-pricing-service/infrastructure/redisClient');
+const iamRedisClient = createRedisClient();
 const router = express.Router();
 
 // ===== کمک‌تابع‌های پروکسی (اصلاح 404) =====
@@ -92,7 +94,7 @@ const authRoutes = require('../10-auth-management/presentation/routes/AuthRouter
 router.use('/api/auth', authRoutes);
 // Browser and mobile session authentication: validates the RS256 access token,
 // HttpOnly cookie/Bearer delivery, and active-session revocation state.
-const { authenticate: authenticateSession } = require('../13-auth-management/presentation/middleware/auth.middleware');
+const { authenticate: authenticateSession } = require('../10-auth-management/presentation/middleware/auth.middleware');
 
 const registrationRoutes = require('../10-auth-management/presentation/routes/RegistrationRouter');
 router.use('/api/auth', registrationRoutes);
@@ -127,7 +129,7 @@ const marketplaceProxy = createProxyMiddleware({
   logLevel: 'warn',
   pathRewrite: rewriteToServicePrefix('/api/v1/marketplace'),
   on: {
-    // بدنه‌ی خوانده‌شده توسط express.json() در 01-core-system/app.js دوباره
+    // بدنه‌ی خوانده‌شده توسط express.json() در 31-core-system/app.js دوباره
     // به سرویس مقصد فرستاده می‌شود (در غیر این صورت درخواست‌های POST معلق می‌مانند).
     proxyReq: fixRequestBody,
     error: proxyErrorHandler('marketplace'),
@@ -195,7 +197,6 @@ const { OutboxRepository } = require('../33-infrastructure/events/OutboxReposito
 const outboxRepository = new OutboxRepository({ pool: tripPool });
 const tripRepository = new TripRepository(tripPool, { outboxRepository });
 // ===== (P6-2) Fare Quote Store ضد-دستکاری (16-pricing-service) =====
-const { createRedisClient } = require('../16-pricing-service/infrastructure/redisClient');
 const DemandSupplyTracker = require('../16-pricing-service/infrastructure/DemandSupplyTracker').DemandSupplyTracker;
 const CalculateFareUseCase = require('../16-pricing-service/application/CalculateFareUseCase').CalculateFareUseCase;
 const { FareQuoteStore } = require('../16-pricing-service/infrastructure/FareQuoteStore');
@@ -207,11 +208,11 @@ const emitTripEvent = (event, data) => mobilityEventBus.publish(event, data);
 
 // ثبت صریح پردازشگرهای مالی در همان فرایندی که رویدادهای سفر را منتشر می‌کند.
 // بدون این ثبت، وجود handlerها به‌تنهایی باعث تسویه/آزادسازی وجه نمی‌شود.
-const { registerTripCompletedHandler } = require('../05-wallet-service/handlers/trip-completed.handler');
-const { registerTripCancelledHandler } = require('../05-wallet-service/handlers/trip-cancelled.handler');
+const { registerTripCompletedHandler } = require('../04-wallet-service/handlers/trip-completed.handler');
+const { registerTripCancelledHandler } = require('../04-wallet-service/handlers/trip-cancelled.handler');
 registerTripCompletedHandler({ eventBus: mobilityEventBus });
 registerTripCancelledHandler({ eventBus: mobilityEventBus });
-const pricingRedisClient = createRedisClient();
+const pricingRedisClient = iamRedisClient;
 const demandSupplyTracker = new DemandSupplyTracker(pricingRedisClient);
 const fareQuoteStore = new FareQuoteStore(pricingRedisClient);
 const createTripUseCase = new CreateTripUseCase({ tripRepository, pricingRepository, emitEvent: emitTripEvent, fareQuoteStore });

@@ -15,7 +15,7 @@ const fs = require('fs');
 const path = require('path');
 const jwt = require('jsonwebtoken');
 
-const PUBLIC_KEY_PATH = path.resolve(__dirname, '../../00-infrastructure/keys/jwt_public.pem');
+const PUBLIC_KEY_PATH = path.resolve(__dirname, '../../33-infrastructure/keys/jwt_public.pem');
 const IAM_ISSUER = 'safar-iam';
 
 // کش‌کردن کلید عمومی در حافظه (جلوگیری از خواندن فایل در هر درخواست)

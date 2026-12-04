@@ -38,7 +38,7 @@ describe('CalculateFareUseCase (P6-1)', () => {
   });
 
   test('uses the configured base fare when no dynamic config store is injected', async () => {
-    const config = require('../../14-config-system/server.config');
+    const config = require('../../13-config-system/server.config');
     const uc = new CalculateFareUseCase({ demandSupplyTracker: stubTracker(0) });
     const res = await uc.execute({ ...TEHRAN_A, perKmRate: 0 });
     expect(res.estimatedFare).toBe(Math.round(config.trip.baseFare));
