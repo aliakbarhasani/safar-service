@@ -33,9 +33,23 @@ class RegisterUserUseCase {
       throw new Error('Password must be between 10 and 128 characters');
     }
 
+    // Email-first auth: phone number is optional; only enforce if explicitly provided
     const normalizedPhoneNumber = phoneNumber ? normalizePhoneNumber(phoneNumber) : null;
     if (phoneNumber && !normalizedPhoneNumber) {
       throw new Error('Validation failed: Invalid phone number');
+    }
+
+    // Check for existing user by email (email-only or phone+email)
+    const existingUserByEmail = await this.userRepository.findByEmail(normalizedEmail);
+    if (existingUserByEmail) throw new Error('An account with this email already exists');
+
+    // Only check phone if phone number was provided
+    if (phoneNumber) {
+      const normalizedPhoneNumberForCheck = normalizePhoneNumber(phoneNumber);
+      if (normalizedPhoneNumberForCheck) {
+        const existingPhoneUser = await this.userRepository.findByPhoneNumber(normalizedPhoneNumberForCheck);
+        if (existingPhoneUser) throw new Error('User already exists with this phone number');
+      }
     }
 
     const normalizedRole = String(role || 'passenger').trim().toLowerCase();
@@ -45,13 +59,6 @@ class RegisterUserUseCase {
     }
     if (!allowedRoles.includes(normalizedRole)) {
       throw new Error(`Invalid role. Must be one of: ${allowedRoles.join(', ')}`);
-    }
-
-    const existingUser = await this.userRepository.findByEmail(normalizedEmail);
-    if (existingUser) throw new Error('An account with this email already exists');
-    if (normalizedPhoneNumber) {
-      const existingPhoneUser = await this.userRepository.findByPhoneNumber(normalizedPhoneNumber);
-      if (existingPhoneUser) throw new Error('User already exists with this phone number');
     }
 
     const passwordHash = await this.bcrypt.hash(password, 10);

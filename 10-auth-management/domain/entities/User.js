@@ -43,6 +43,7 @@ class User {
 
     const hasPhone = Boolean(this.phoneNumber && this._isValidPhoneNumber(this.phoneNumber));
     const hasEmail = Boolean(this.email && this._isValidEmail(String(this.email).trim().toLowerCase()));
+    // Email-first: allow email-only, phone optional
     if (!hasPhone && !hasEmail) {
       errors.push('Invalid or missing phone number');
       errors.push('A valid phone number or email is required');

@@ -2,6 +2,9 @@
   "name": "safar-service",
   "version": "1.0.0",
   "main": "server.js",
+  "engines": {
+    "node": ">=18.0.0 <20.0.0"
+  },
   "scripts": {
     "start": "node scripts/start-all.js",
     "dev": "node scripts/start-all.js",
